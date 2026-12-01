@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.6] — 2026-12-01
+
 ### Security
 
 - Updated `cookie` to 0.18.3 (RUSTSEC-2026-0594). EasyLog was not affected:
