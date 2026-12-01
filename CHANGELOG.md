@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the pinned GitHub Actions: `checkout` 7.0.1, `upload-artifact`
+  7.0.2, `download-artifact` 8.0.2 and `action-gh-release` 3.0.4. All four now
+  run on Node 24, and a release stops if a package it downloads doesn't match
+  its checksum, where it used to log a warning.
+
 ## [0.11.6] — 2026-12-01
 
 ### Security
