@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Updated `cookie` to 0.18.3 (RUSTSEC-2026-0594). EasyLog was not affected:
+  the flaw is in private (encrypted) cookies in programs that fork, while
+  EasyLog's session cookie is signed and EasyLog never forks. Existing
+  sessions stay valid.
+
 ## [0.11.5] — 2026-11-18
 
 ### Security
