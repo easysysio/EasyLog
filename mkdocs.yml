@@ -14,7 +14,8 @@ site_url: https://easylog.easysys.io/
 site_description: A multi-log analyzer with a dedicated dashboard for every log type, in a single Rust binary.
 repo_url: https://github.com/easysysio/EasyLog
 repo_name: easysysio/EasyLog
-copyright: MIT licensed · part of the EasySYS suite
+copyright: >
+  MIT licensed · part of the EasySYS suite · Contact <a href="mailto:support@easysys.io">support@easysys.io</a>
 
 nav:
   - Home: index.md
@@ -105,5 +106,5 @@ extra:
 extra_css:
   # Bump ?v= whenever a stylesheet changes so browsers fetch the new file
   # instead of serving a cached copy.
-  - stylesheets/easysys.css?v=1
+  - stylesheets/easysys.css?v=2
   - stylesheets/easylog.css?v=2
