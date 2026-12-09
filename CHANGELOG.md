@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A crafted Caddy log line could crash EasyLog.** The Caddy parser reads the
+  `ts` field as a generic JSON value, and serde_json before 1.0.157 let a
+  specially built value nest deep enough to overflow the stack
+  (RUSTSEC-2026-0650), which aborts the whole process. It needs a line that
+  EasyLog accepts from a host registered as a Caddy source. Updated serde_json
+  to 1.0.157, which also fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0659 (code
+  paths EasyLog doesn't use), and added a regression test with the attack
+  line.
+- Replaced yanked releases: `serde`, `serde_core` and `serde_derive` 1.0.230,
+  `pin-project-lite` 0.2.19.
+
 ## [0.11.7] — 2026-12-01
 
 ### Changed

@@ -322,4 +322,21 @@ mod tests {
         let traefik = r#"{"ClientHost":"203.0.113.9","RequestMethod":"GET","DownstreamStatus":200}"#;
         assert!(!Caddy.ingest(traefik, &meta(), &conn).unwrap());
     }
+
+    // RUSTSEC-2026-0650: `ts` is parsed as a generic JSON value, and before
+    // serde_json 1.0.157 a crafted value could nest past the depth limit and
+    // overflow the stack, aborting the whole server. A line like this from a
+    // Caddy source must just be rejected.
+    #[test]
+    fn rejects_a_line_nested_deep_enough_to_overflow_the_stack() {
+        let mut nested = "1".to_string();
+        for _ in 0..400 {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        let line = format!(r#"{{"ts":{nested},"msg":"handled request","request":{{"method":"GET","uri":"/"}},"status":200}}"#);
+        assert!(!Caddy.ingest(&line, &meta(), &conn()).unwrap());
+    }
 }
