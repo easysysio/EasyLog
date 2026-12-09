@@ -211,7 +211,7 @@ files under `log_dir`:
 
 | File | Contents |
 |------|----------|
-| `easylog.log` | Startup and config, geolocation database in use, retention prunes and compactions, and a per-minute ingest summary: received, stored, unparsed, unknown source, queue-full drops |
+| `easylog.log` | Startup and config, geolocation database in use, retention prunes and compactions, and a per-minute ingest summary: received, stored, unparsed, unknown source, queue-full drops, too long (TCP lines over 64 KiB, dropped) |
 | `audit.log` | Actions through the UI — sign-ins and failed attempts, sign-outs, first-run admin creation, sources added and removed — each with the account and client address |
 
 Both roll daily and keep `log_keep_days` files, so logrotate isn't needed. The

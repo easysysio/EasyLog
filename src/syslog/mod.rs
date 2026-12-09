@@ -8,7 +8,9 @@
 // only parses + enqueues a small work item onto a bounded channel (no DB lock),
 // and a dedicated background writer task drains the channel and inserts rows in
 // batches under a single transaction. Unroutable/unparseable messages are
-// logged and dropped; channel overflow drops with a throttled warning.
+// logged and dropped; channel overflow drops with a throttled warning. TCP
+// lines longer than MAX_TCP_LINE are dropped too, so one sender can't make a
+// connection buffer an unbounded line in memory.
 // =============================================================================
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -19,7 +21,7 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use socket2::{Domain, Protocol, Socket, Type};
 use syslog_loose::{Variant, parse_message};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
 
@@ -42,6 +44,13 @@ const BATCH_MAX: usize = 1024;
 // logged at startup so an unprivileged deploy can see it must raise rmem_max.
 const UDP_RECV_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 
+// Longest TCP syslog line accepted, matching the largest possible UDP message.
+// Without a cap a connection would buffer a line until it ended, however big,
+// so a sender could make EasyLog hold any amount of memory. Longer lines are
+// dropped, counted as "too long" in the ingest summary, and the connection
+// carries on with the next line. Real access-log lines are a few KiB.
+const MAX_TCP_LINE: usize = 64 * 1024;
+
 // Count of work items dropped because the channel was full. Used to emit a
 // throttled warning rather than one log line per dropped packet.
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -53,6 +62,7 @@ static RECEIVED: AtomicU64 = AtomicU64::new(0);
 static STORED: AtomicU64 = AtomicU64::new(0);
 static UNPARSED: AtomicU64 = AtomicU64::new(0);
 static NO_SOURCE: AtomicU64 = AtomicU64::new(0);
+static TOO_LONG: AtomicU64 = AtomicU64::new(0);
 
 // How often the summary is written.
 const STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -63,7 +73,7 @@ const STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 // an idle collector doesn't fill its log with zeroes.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn report_stats() {
-    let mut last = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut last = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     loop {
         tokio::time::sleep(STATS_INTERVAL).await;
         let now = (
@@ -72,21 +82,24 @@ async fn report_stats() {
             UNPARSED.load(Ordering::Relaxed),
             NO_SOURCE.load(Ordering::Relaxed),
             DROPPED.load(Ordering::Relaxed),
+            TOO_LONG.load(Ordering::Relaxed),
         );
-        let (received, stored, unparsed, no_source, dropped) = (
+        let (received, stored, unparsed, no_source, dropped, too_long) = (
             now.0 - last.0,
             now.1 - last.1,
             now.2 - last.2,
             now.3 - last.3,
             now.4 - last.4,
+            now.5 - last.5,
         );
         last = now;
-        if received == 0 && no_source == 0 {
+        if received == 0 && no_source == 0 && too_long == 0 {
             continue;
         }
         tracing::info!(
             "ingest: received {received}, stored {stored}, unparsed {unparsed}, \
-             unknown source {no_source}, queue-full drops {dropped} (last {}s)",
+             unknown source {no_source}, queue-full drops {dropped}, \
+             too long {too_long} (last {}s)",
             STATS_INTERVAL.as_secs()
         );
     }
@@ -238,7 +251,8 @@ fn set_recv_buffer_force(sock: &Socket, bytes: usize) -> std::io::Result<()> {
 // ─────────────────────────────────────────────────────────────────────────────
 // serve_tcp(state, addr, tx)
 // Accepts TCP connections; reads newline-delimited syslog messages per conn and
-// enqueues each onto the writer channel (no DB lock on this path either).
+// enqueues each onto the writer channel (no DB lock on this path either). Lines
+// over MAX_TCP_LINE are dropped without ending the connection.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn serve_tcp(state: Arc<AppState>, addr: (String, u16), tx: mpsc::Sender<WorkItem>) -> Result<()> {
     let listener = TcpListener::bind(&addr).await?;
@@ -249,11 +263,16 @@ async fn serve_tcp(state: Arc<AppState>, addr: (String, u16), tx: mpsc::Sender<W
         let tx = tx.clone();
         tokio::spawn(async move {
             let ip = peer.ip();
-            let mut lines = BufReader::new(stream).lines();
+            let mut reader = BufReader::new(stream);
+            let mut buf = Vec::new();
             loop {
-                match lines.next_line().await {
-                    Ok(Some(line)) => enqueue(&state, &tx, ip, &line),
-                    Ok(None) => break,
+                match read_line(&mut reader, &mut buf, MAX_TCP_LINE).await {
+                    Ok(TcpLine::Message(line)) => enqueue(&state, &tx, ip, &line),
+                    Ok(TcpLine::TooLong) => {
+                        TOO_LONG.fetch_add(1, Ordering::Relaxed);
+                        tracing::debug!("dropped a TCP line over {MAX_TCP_LINE} bytes from {ip}");
+                    }
+                    Ok(TcpLine::End) => break,
                     Err(e) => {
                         tracing::debug!("tcp read error from {ip}: {e}");
                         break;
@@ -262,6 +281,66 @@ async fn serve_tcp(state: Arc<AppState>, addr: (String, u16), tx: mpsc::Sender<W
             }
         });
     }
+}
+
+// One result of read_line: a line, a line dropped for being over the limit, or
+// the end of the connection.
+#[derive(Debug, PartialEq)]
+enum TcpLine {
+    Message(String),
+    TooLong,
+    End,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// read_line(reader, buf, max)
+// Reads the next newline-terminated line, holding at most `max` bytes of it.
+// A longer line is skipped to its newline and reported as TooLong, so memory
+// stays bounded and the next line is read normally. Like tokio's lines(), it
+// strips a trailing "\r" and returns a final unterminated line. Invalid UTF-8
+// is replaced rather than ending the connection, as on UDP.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn read_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<TcpLine> {
+    buf.clear();
+    let mut too_long = false;
+    loop {
+        let chunk = reader.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(if too_long {
+                TcpLine::TooLong
+            } else if buf.is_empty() {
+                TcpLine::End
+            } else {
+                TcpLine::Message(to_line(buf))
+            });
+        }
+        let (part, used, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (&chunk[..i], i + 1, true),
+            None => (chunk, chunk.len(), false),
+        };
+        if !too_long {
+            if buf.len() + part.len() > max {
+                too_long = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(part);
+            }
+        }
+        reader.consume(used);
+        if done {
+            return Ok(if too_long { TcpLine::TooLong } else { TcpLine::Message(to_line(buf)) });
+        }
+    }
+}
+
+// The bytes of one line as text, without a trailing "\r" (CRLF senders).
+fn to_line(buf: &[u8]) -> String {
+    let bytes = buf.strip_suffix(b"\r").unwrap_or(buf);
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -398,4 +477,49 @@ fn flush_batch(state: &Arc<AppState>, batch: &mut Vec<WorkItem>) {
     }
 
     batch.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reads every line of `input` with a small limit, so the cases stay readable.
+    async fn lines(input: &[u8], max: usize) -> Vec<TcpLine> {
+        let mut reader = BufReader::with_capacity(4, input);
+        let mut buf = Vec::new();
+        let mut out = Vec::new();
+        loop {
+            match read_line(&mut reader, &mut buf, max).await.unwrap() {
+                TcpLine::End => return out,
+                line => out.push(line),
+            }
+        }
+    }
+
+    fn msg(s: &str) -> TcpLine {
+        TcpLine::Message(s.to_string())
+    }
+
+    // A line over the limit is dropped on its own: the lines either side of it,
+    // and the connection, carry on. Reading in 4-byte chunks makes lines span
+    // several reads.
+    #[tokio::test]
+    async fn drops_an_overlong_line_and_keeps_the_rest() {
+        let input = b"first\n0123456789abcdef\nlast\n";
+        assert_eq!(lines(input, 10).await, vec![msg("first"), TcpLine::TooLong, msg("last")]);
+        // Exactly at the limit is still accepted.
+        assert_eq!(lines(b"0123456789\n", 10).await, vec![msg("0123456789")]);
+        // An overlong line the sender never finishes is still just dropped.
+        assert_eq!(lines(b"ok\n0123456789abcdef", 10).await, vec![msg("ok"), TcpLine::TooLong]);
+    }
+
+    // Matches what tokio's lines() gave before: CRLF endings stripped, a final
+    // line without a newline kept, empty lines kept. Invalid UTF-8 is replaced
+    // instead of closing the connection.
+    #[tokio::test]
+    async fn reads_lines_like_before() {
+        assert_eq!(lines(b"a\r\n\nb", 64).await, vec![msg("a"), msg(""), msg("b")]);
+        assert_eq!(lines(b"caf\xff\n", 64).await, vec![msg("caf\u{fffd}")]);
+        assert_eq!(lines(b"", 64).await, vec![]);
+    }
 }

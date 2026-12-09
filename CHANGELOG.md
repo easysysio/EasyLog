@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line.
 - Replaced yanked releases: `serde`, `serde_core` and `serde_derive` 1.0.230,
   `pin-project-lite` 0.2.19.
+- **Syslog over TCP no longer buffers lines of any length.** A connection held
+  each line in memory until its newline, so one sender could make EasyLog use
+  as much memory as it liked. Lines over 64 KiB (the most a UDP message can
+  carry) are now dropped and counted as "too long" in the ingest summary, and
+  the connection carries on with the next line. A line with invalid UTF-8 is
+  now kept with the bad bytes replaced, as on UDP, instead of closing the
+  connection.
 
 ## [0.11.7] — 2026-12-01
 
