@@ -15,7 +15,9 @@ site_description: A multi-log analyzer with a dedicated dashboard for every log 
 repo_url: https://github.com/easysysio/EasyLog
 repo_name: easysysio/EasyLog
 copyright: >
-  MIT licensed · part of the EasySYS suite · Contact <a href="mailto:support@easysys.io">support@easysys.io</a>
+  MIT licensed · part of the EasySYS suite · Contact <a href="mailto:support@easysys.io">support@easysys.io</a> ·
+  <a href="#__consent">Cookie settings</a> ·
+  <a href="https://easysys.io/privacy/">Privacy</a>
 
 nav:
   - Home: index.md
@@ -88,6 +90,9 @@ markdown_extensions:
 plugins:
   - search
   - glightbox
+  # Serves the fonts and other external assets from this site, downloaded at
+  # build time, so visitors' browsers don't contact Google Fonts or CDNs.
+  - privacy
 
 extra:
   # Google Analytics 4. Material injects gtag.js and reports page views,
@@ -95,6 +100,17 @@ extra:
   analytics:
     provider: google
     property: G-PZ9LDFF12Q
+  consent:
+    title: Cookies
+    description: >-
+      This site uses Google Analytics to count visits and see which pages are
+      read, so the documentation can be made better. Nothing is sent unless
+      you accept. See the <a href="https://easysys.io/privacy/">privacy
+      policy</a>.
+    actions:
+      - accept
+      - reject
+      - manage
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/easysysio/EasyLog
@@ -108,3 +124,7 @@ extra_css:
   # instead of serving a cached copy.
   - stylesheets/easysys.css?v=2
   - stylesheets/easylog.css?v=2
+
+extra_javascript:
+  # Makes the cookie banner's Accept button accept after an earlier Reject.
+  - javascripts/consent.js?v=1
