@@ -77,6 +77,18 @@ A server's log is mostly routine — cron, the kernel, systemd — with the secu
 
 The timeline stacks every line by kind — failed logins at the foot, then refused privilege, account changes, sudo/su, logins and other lines — so an attack shows as a red band against the grey of routine logging. A single SSH attempt can log several lines (invalid user, failed password, a disconnect), so *Failed logins* counts only rejected authentications and *Attacking IPs* counts addresses. Times are when EasyLog received each line, since a classic syslog timestamp carries no year or zone.
 
+## The Windows dashboard
+
+A Windows machine logs thousands of routine events for each one that matters. The Windows dashboard keeps them all and puts the security story first:
+
+*   **Who is trying to get in.** *Failed logons* (including a domain controller's Kerberos and NTLM failures), *Attacking IPs* and *Lockouts*, then the attacking addresses with their country, the account names tried, **why Windows refused them** — wrong password, unknown user, account disabled, outside logon hours — and a map of where failed logons come from.
+*   **Who did get in.** *Recent logons* lists logons by people with the account, the **logon type** (console, network, Remote Desktop, cached…) and the address and workstation they came from. Logons by the computer itself, by services and by system accounts are kept but left out of the count, or they would drown it.
+*   **What changed.** Accounts created, enabled, disabled, reset or deleted, members added to or removed from groups, lockouts, **cleared logs** and **newly installed services**, each with who did it. A cleared log or a new service is highlighted in red: both are classic signs of someone covering their tracks or settling in.
+*   **Admin activity.** Logons that were given administrator privileges, logons with explicit credentials (`runas`, mapped drives), and — when process auditing is on — every new process with its command line.
+*   **Everything else**, by computer, channel and event ID (each with Windows' own description), and as raw events.
+
+The timeline stacks every event by kind — failed logons and lockouts at the foot, then cleared logs and new services, account and group changes, admin activity, logons, new processes and other events. An event's time is Windows' own when NXLog sends it with a time zone and it agrees with when EasyLog received it (to within 10 minutes); otherwise — Snare's and NXLog's default zoneless times — it is the arrival time.
+
 ## Where your traffic comes from
 
 Each client IP is resolved to a country as the log line is ingested, so every dashboard — and the home overview — can show traffic geographically.

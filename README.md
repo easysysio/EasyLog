@@ -76,7 +76,11 @@ Supported log types:
 * **Systems** — **Linux** (syslog from any server). Every line is kept, and SSH
   logins, sudo/su, PAM failures and account changes are parsed into a dashboard
   of failed logins, attacking IPs, usernames tried, a failed-login map, recent
-  successful logins and privilege use.
+  successful logins and privilege use. **Windows** (the event log, forwarded by
+  NXLog or Snare). Every event is kept, and logons, lockouts, account and group
+  changes, cleared logs, new services and admin activity are parsed into a
+  dashboard of failed logons with their reasons, attacking IPs, recent logons
+  by people, and what changed and who changed it.
 * **General** — anything else. Lines are stored exactly as received, with no
   parsing, so a device EasyLog has no parser for is still collected and
   searchable.
@@ -304,6 +308,7 @@ registry, so adding a type adds its entry automatically.
 | `GET /firewall/unifi/threats` | UniFi threats (IDS/IPS) dashboard |
 | `GET /waf/easywaf` | EasyWAF dashboard |
 | `GET /system/linux` | Linux dashboard |
+| `GET /system/windows` | Windows dashboard |
 | `GET /sources` | Manage log sources |
 | `GET /health` | Liveness probe (`ok`) |
 | `GET /web/apache/recent` | Recent parsed Apache rows (JSON) |

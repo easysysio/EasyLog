@@ -92,7 +92,7 @@ Get started
 <div class="es-head">
 <div>
 <span class="es-kicker-lg">Supported log types</span>
-<h2 class="es-h2">Nine log types. A dashboard built for each.</h2>
+<h2 class="es-h2">Eleven log types. A dashboard built for each.</h2>
 </div>
 <p class="es-desc">A web log asks how fast and how often. A firewall log asks what was denied. A WAF log asks what got through anyway. Each family gets the layout that answers its own question.</p>
 </div>
@@ -134,8 +134,8 @@ Get started
 </div>
 <span class="es-kicker">Servers</span>
 <h3 class="es-h3">Who tried to get in, and who did</h3>
-<p class="es-product-text">Every line a server logs, with SSH brute-forcing pulled to the top: failed logins, attacking addresses on a map, the usernames they guess, every successful login, sudo and su, and account changes.</p>
-<div class="es-tags"><span class="es-tag">Linux</span></div>
+<p class="es-product-text">Every line a server logs, with the attacks pulled to the top: failed logins and why they failed, attacking addresses on a map, the accounts they guess, every successful login, privilege use, and account changes with who made them.</p>
+<div class="es-tags"><span class="es-tag">Linux</span><span class="es-tag">Windows</span></div>
 </div>
 <div class="es-card el-type el-type-wide">
 <div class="el-type-top">
@@ -217,7 +217,7 @@ Get started
 <g class="a-es"><rect x="0" y="318" width="220" height="88" rx="10"></rect><text class="a-title" x="22" y="354">EasyWAF</text><text class="a-sub" x="22" y="380">event log · logfmt</text></g>
 <g class="a-es"><rect x="300" y="30" width="560" height="386" rx="14"></rect><text class="a-title" x="324" y="66">EasyLog</text><text class="a-sub" x="324" y="90">one binary · syslog :514 UDP/TCP</text></g>
 <g class="a-box"><rect x="324" y="132" width="150" height="80" rx="10"></rect><text class="a-title" x="340" y="164">Route</text><text class="a-sub" x="340" y="188">by source IP</text></g>
-<g class="a-box"><rect x="505" y="132" width="150" height="80" rx="10"></rect><text class="a-title" x="521" y="164">Parse</text><text class="a-sub" x="521" y="188">9 log types</text></g>
+<g class="a-box"><rect x="505" y="132" width="150" height="80" rx="10"></rect><text class="a-title" x="521" y="164">Parse</text><text class="a-sub" x="521" y="188">11 log types</text></g>
 <g class="a-box"><rect x="686" y="132" width="150" height="80" rx="10"></rect><text class="a-title" x="702" y="164">DuckDB</text><text class="a-sub" x="702" y="188">columnar rows</text></g>
 <g class="a-box"><rect x="324" y="292" width="150" height="92" rx="10"></rect><text class="a-title" x="340" y="328">Sources</text><text class="a-sub" x="340" y="354">IP → log type</text></g>
 <g class="a-box"><rect x="505" y="292" width="331" height="92" rx="10"></rect><text class="a-title" x="523" y="328">Dashboards · raw view · search</text><text class="a-sub" x="523" y="354">live SQL · web UI :3000</text></g>

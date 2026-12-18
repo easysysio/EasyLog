@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credentials and new processes; and the busiest computers, channels and
   event IDs. Every panel filters, plus raw view, search and download like the
   other dashboards.
+- **Windows setup in the docs** (Sending logs → Windows): a ready-to-paste
+  `nxlog.conf`, the Snare destination settings, and the `auditpol` commands
+  for the events the dashboard reads.
 
 ## [0.11.8] — 2026-12-09
 

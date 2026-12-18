@@ -116,6 +116,67 @@ Point the host's log file at EasyLog's syslog port with `rsyslog`'s `imfile` mod
 
     A central rsyslog relay forwarding many servers from one address works too: the dashboard groups by the hostname each server put in its syslog header.
 
+=== "Windows"
+
+    Windows can't send syslog itself, so a small agent on each machine reads the event log and forwards it. EasyLog understands the two common ones, **NXLog** and **Snare**. Register each machine as a source of type **Windows** — or, if one server relays for many, that server's address: the dashboard groups by the computer named in each event.
+
+    **NXLog (recommended).** NXLog can send every field of an event as JSON, so the account, address, logon type and reason arrive exactly as Windows recorded them, whatever language Windows runs in. Install NXLog (the free Community Edition is enough), open `nxlog.conf`, keep the global settings the installer wrote at the top, and replace the inputs, outputs and routes with:
+
+    ```
+    <Extension _json>
+        Module  xm_json
+    </Extension>
+
+    <Extension _syslog>
+        Module  xm_syslog
+    </Extension>
+
+    <Input eventlog>
+        Module  im_msvistalog
+        <QueryXML>
+            <QueryList>
+                <Query Id="0">
+                    <Select Path="Security">*</Select>
+                    <Select Path="System">*</Select>
+                    <Select Path="Application">*</Select>
+                </Query>
+            </QueryList>
+        </QueryXML>
+    </Input>
+
+    <Output easylog>
+        Module  om_tcp
+        Host    EASYLOG_IP
+        Port    514
+        Exec    $Message = to_json(); to_syslog_bsd();
+    </Output>
+
+    <Route easylog>
+        Path    eventlog => easylog
+    </Route>
+    ```
+
+    NXLog Agent 6 takes the address and port on one line instead: `Host EASYLOG_IP:514`, with no `Port` line. Then restart the service (`Restart-Service nxlog` in an elevated PowerShell).
+
+    Use TCP: a security event is a few kilobytes as JSON, more than a single UDP packet carries reliably. NXLog's plain `to_syslog_bsd()` without `to_json()` works too, but then EasyLog has to recognise each event from its English message text, as with Snare below.
+
+    **Snare.** In the Snare agent's web interface (`http://localhost:6161`), open **Destination Configuration** and add a **Network Destination**: your EasyLog address, port `514`, protocol **TCP** (or UDP), and format **SYSLOG (RFC3164)** or **SNARE**, keeping the default TAB delimiter. Save with **Update Destinations**, then **Apply Configuration & Restart Service**. Snare's JSON, RFC 5424, CEF and LEEF formats aren't read.
+
+    Snare sends the event ID, channel, source, level, user and computer as separate fields. The rest — the account that failed, the address, the logon type, the reason — is read out of the event's message, which Windows writes in its display language. On a Windows set to another language those columns stay empty; the event itself is still kept with its ID. NXLog's JSON has no such limit.
+
+    **What Windows records.** The dashboard can only show what Windows' audit policy logs. See what is on with `auditpol /get /category:*` in an elevated prompt, and turn on what's missing:
+
+    ```
+    auditpol /set /subcategory:"Logon" /success:enable /failure:enable
+    auditpol /set /subcategory:"Account Lockout" /failure:enable
+    auditpol /set /subcategory:"User Account Management" /success:enable /failure:enable
+    auditpol /set /subcategory:"Security Group Management" /success:enable
+    ```
+
+    On a domain controller, add `"Credential Validation"` and `"Kerberos Authentication Service"` (failures) for the domain's own logon checks. `"Process Creation"` (success) adds every new process — useful, but busy. In a domain, set these with Group Policy (**Advanced Audit Policy Configuration**) instead, since Group Policy overrides local `auditpol` settings.
+
+    Every event is stored with its ID, channel, source and level. Failed and successful logons, lockouts, account and group changes, cleared logs, new services, explicit credentials (`runas`), special-privilege logons and new processes are also read into their own columns. Logons by the computer itself, by services and by system accounts are kept but not counted as logons, so *Logons* means people.
+
 === "HAProxy"
 
     HAProxy speaks syslog natively — no `imfile` needed. In `haproxy.cfg`:

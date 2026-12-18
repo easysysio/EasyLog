@@ -15,6 +15,7 @@ Dashboards are grouped into **Web**, **Firewalls**, **WAF**, **Systems** and **G
 | **UniFi Gateway** | Firewall-rule log + IDS/IPS threats (CEF) | The Cisco ASA view **plus** top rules & IPS signatures, chains & detections (`WAN_LOCAL`, `DMZ_LAN`, Threat Detected) and applications; a **Threats** tab with risk, blocked vs detected only, incoming vs **outgoing**, signatures, remote addresses and local hosts |
 | **EasyWAF** | logfmt event log (0.9.0+) | Verdicts stacked over time, **Served anyway** (would block / challenge), per-appliance split, top rules fired, top clients |
 | **Linux** | syslog (BSD or RFC 5424), every line | Failed logins, attacking IPs, usernames tried, failed-login map, **recent successful logins**, sudo/su (with refusals), account changes, busiest servers and programs |
+| **Windows** | Event log via NXLog (JSON or plain) or Snare | Failed logons with reasons, attacking IPs, accounts tried, failed-logon map, lockouts, **recent logons by people** with logon type, account and group changes, cleared logs and new services, admin and explicit-credential logons, new processes, busiest computers, channels and event IDs |
 | **General logs** | anything, unparsed | Lines over time, top senders/hostnames/tags, full-text search, raw lines |
 
 !!! tip "Adding more types is by design"
@@ -24,18 +25,21 @@ Dashboards are grouped into **Web**, **Firewalls**, **WAF**, **Systems** and **G
 
 ```mermaid
 graph TD
-    A["Log sources: web servers, firewalls, EasyWAF, Linux servers, anything else"] -->|"syslog UDP/TCP :514"| B["EasyLog ingest engine (Rust / Axum)"]
+    A["Log sources: web servers, firewalls, EasyWAF, Linux and Windows machines, anything else"] -->|"syslog UDP/TCP :514"| B["EasyLog ingest engine (Rust / Axum)"]
     B -->|"route by source IP"| C{"Log type"}
     C -->|"apache · nginx"| D["Combined-format parser"]
     C -->|"caddy · traefik · haproxy"| E["Access-log parsers"]
     C -->|"cisco_asa · panos · unifi"| F["Firewall parsers"]
     C -->|"easywaf"| W["logfmt parser"]
     C -->|"linux"| L["sshd · sudo · su · PAM · account parser"]
+    C -->|"windows"| X["NXLog / Snare event-log parser"]
     C -->|"syslog"| R["General: raw lines"]
     D --> G[("DuckDB (columnar store)")]
     E --> G
     F --> G
     W --> G
+    L --> G
+    X --> G
     R --> G
     G -->|"live SQL aggregations"| H["Per-type dashboards · Web UI :3000"]
 ```
