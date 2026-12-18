@@ -18,8 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credentials, special privileges and process creation are read into their
   own columns: the account, who made the change, logon type, source address
   (geolocated), workstation, process and reason. Logons by machine and
-  service accounts are kept but not counted as logons. *(The dashboard
-  follows.)*
+  service accounts are kept but not counted as logons.
+- **Windows dashboard** (Systems → Windows): failed logons, attacking
+  addresses, lockouts, logons by people and changes at a glance; every event
+  over time, stacked by kind; recent logons with their logon type (console,
+  network, Remote Desktop) and address; who is attacking, with the accounts
+  tried, why Windows refused them and a map; account, group and service
+  changes and cleared logs, with who made them; admin logons, explicit
+  credentials and new processes; and the busiest computers, channels and
+  event IDs. Every panel filters, plus raw view, search and download like the
+  other dashboards.
 
 ## [0.11.8] — 2026-12-09
 

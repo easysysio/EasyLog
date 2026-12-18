@@ -51,7 +51,6 @@ pub struct Windows;
 
 /// Every security event the parser recognises, as stored in `event`, in the
 /// order the dashboard lists them. Other events keep "".
-#[allow(dead_code)] // read by the dashboard, which lands in the next commit
 pub const EVENTS: [&str; 10] = [
     "logon_failed",
     "lockout",
@@ -407,9 +406,10 @@ fn classify(ev: &mut WinEvent, f: &dyn Fields) {
             }
         }
         4740 => {
+            // The subject is always the domain controller's own account, so
+            // there is no "who" to record.
             ev.user = f.get("TargetUserName");
             ev.workstation = f.get("TargetDomainName");
-            ev.actor = subject();
             ev.event = "lockout";
         }
         4720 | 4722 | 4723 | 4724 | 4725 | 4726 | 4738 | 4767 | 4781 => {
@@ -434,7 +434,6 @@ fn classify(ev: &mut WinEvent, f: &dyn Fields) {
         }
         1102 | 104 => {
             ev.actor = subject();
-            ev.user = ev.actor.clone();
             ev.event = "log_cleared";
             ev.detail = if id == 1102 { "Security log cleared".to_string() } else { ev.message.clone() };
         }
@@ -512,18 +511,21 @@ fn is_system_logon(user: &str, logon_type: Option<i32>) -> bool {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // failure_reason(f)
-// Why a logon failed: the message's own wording when it has one, else the
-// status code by name (NXLog sends the code; its FailureReason is an unresolved
-// "%%2313").
+// Why a logon failed, from the status code: the sub-status when there is one,
+// since it is the specific reason ("Unknown user name" where the status and
+// the message only say "unknown user name or bad password"). The message's
+// wording is the fallback, without its full stop; NXLog's FailureReason is an
+// unresolved "%%2313" and never used. Every format gives the same answer for
+// the same event.
 // ─────────────────────────────────────────────────────────────────────────────
 fn failure_reason(f: &dyn Fields) -> String {
-    let text = f.get("FailureReason");
-    if !text.is_empty() && !text.starts_with("%%") {
-        return text;
-    }
     let sub = f.get("SubStatus");
     let code = if sub.is_empty() || is_zero(&sub) { f.get("Status") } else { sub };
-    ntlm_reason(&code)
+    if !code.is_empty() {
+        return ntlm_reason(&code);
+    }
+    let text = f.get("FailureReason");
+    if text.starts_with("%%") { String::new() } else { text.trim_end_matches('.').to_string() }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -928,7 +930,9 @@ mod tests {
         assert_eq!(ev.logon_type, Some(3));
         assert_eq!(ev.client, "203.0.113.50");
         assert_eq!(ev.workstation, "ATTACKER-PC");
-        assert_eq!(ev.detail, "Unknown user name or bad password.");
+        // The sub-status names the reason; the message only says "unknown
+        // user name or bad password" — the same answer NXLog JSON gives.
+        assert_eq!(ev.detail, "Wrong password");
         assert_eq!(ev.message, "An account failed to log on.");
     }
 
@@ -1018,6 +1022,7 @@ mod tests {
         assert_eq!(lockout.event, "lockout");
         assert_eq!(lockout.outcome, "failure");
         assert_eq!((lockout.user.as_str(), lockout.workstation.as_str()), ("bob", "WS7"));
+        assert_eq!(lockout.actor, "", "the DC's own account isn't a who");
 
         let created = parse(&nxlog(json!({
             "EventID": 4720, "EventType": "AUDIT_SUCCESS",
@@ -1028,7 +1033,7 @@ mod tests {
 
         let cleared = parse(&snare_line(1102, "N/A", "Success Audit", LOG_CLEARED));
         assert_eq!(cleared.event, "log_cleared");
-        assert_eq!(cleared.actor, "admin");
+        assert_eq!((cleared.actor.as_str(), cleared.user.as_str()), ("admin", ""));
         assert_eq!(cleared.detail, "Security log cleared");
 
         let service = parse(&nxlog(json!({

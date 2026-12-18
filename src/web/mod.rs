@@ -38,6 +38,7 @@ mod caddy;
 mod cisco_asa;
 mod easywaf;
 mod linux;
+mod windows;
 mod firewall;
 mod general;
 mod geomap;
@@ -84,6 +85,7 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
         .route("/firewall/unifi/threats", get(unifi_threats::dashboard))
         .route("/waf/easywaf", get(easywaf::dashboard))
         .route("/system/linux", get(linux::dashboard))
+        .route("/system/windows", get(windows::dashboard))
         .route("/general/syslog", get(general::dashboard))
         .route("/apache", get(|uri: Uri| moved(uri, "/web/apache")))
         .route("/apache/recent", get(|uri: Uri| moved(uri, "/web/apache/recent")))
