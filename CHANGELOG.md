@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Windows event logs**, forwarded by NXLog or Snare (Windows can't send
+  syslog itself). Three formats are understood: NXLog with JSON (every field
+  exact; the recommended setup), Snare's tab-separated lines (also NXLog's
+  `to_syslog_snare()`), and NXLog's plain syslog text. Every event is stored
+  with its ID, channel, provider and level. Failed and successful logons,
+  lockouts, account and group changes, cleared logs, new services, explicit
+  credentials, special privileges and process creation are read into their
+  own columns: the account, who made the change, logon type, source address
+  (geolocated), workstation, process and reason. Logons by machine and
+  service accounts are kept but not counted as logons. *(The dashboard
+  follows.)*
+
 ## [0.11.8] — 2026-12-09
 
 ### Security

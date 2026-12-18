@@ -345,17 +345,15 @@ fn to_line(buf: &[u8]) -> String {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // enqueue(state, tx, ip, line)
-// Parses the syslog envelope, resolves the log type by source IP (via the
-// in-memory source map, under a short read lock), and pushes a WorkItem onto the
+// Resolves the log type by source IP (via the in-memory source map, under a
+// short read lock), parses the syslog envelope, and pushes a WorkItem onto the
 // writer channel. Never locks the DB. If the channel is full, the item is
 // dropped and a throttled warning is emitted (back-pressure without stalling the
-// recv loop). received_at is stamped here, at receive time.
+// recv loop).
 // ─────────────────────────────────────────────────────────────────────────────
 fn enqueue(state: &Arc<AppState>, tx: &mpsc::Sender<WorkItem>, ip: IpAddr, line: &str) {
     RECEIVED.fetch_add(1, Ordering::Relaxed);
-    let msg = parse_message(line, Variant::Either);
     let ip_str = ip.to_string();
-    let hostname = msg.hostname.map(|h| h.to_string());
 
     let type_name = {
         let map = state.sources.read().expect("sources lock poisoned");
@@ -366,6 +364,31 @@ fn enqueue(state: &Arc<AppState>, tx: &mpsc::Sender<WorkItem>, ip: IpAddr, line:
         tracing::debug!("no source configured for {ip_str}; dropping");
         return;
     };
+
+    let (raw, meta) = envelope(line, ip_str);
+    let item = WorkItem { type_name, raw, meta };
+
+    if tx.try_send(item).is_err() {
+        // Full channel (or closed): count the drop and warn occasionally so a
+        // sustained overload does not produce one log line per packet.
+        let n = DROPPED.fetch_add(1, Ordering::Relaxed) + 1;
+        if n % 1000 == 1 {
+            tracing::warn!("syslog write channel full; dropped {n} message(s) so far");
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// envelope(line, source_ip)
+// Splits one received line into what a log type's ingest() is handed: the
+// message as the syslog parser cut it out (`raw`), and the envelope (`Meta`)
+// with the hostname, the tag, and the body with its tag put back. received_at
+// is stamped here, at receive time. Also used by tests, so parsers are tested
+// against exactly what real traffic gives them.
+// ─────────────────────────────────────────────────────────────────────────────
+pub(crate) fn envelope(line: &str, source_ip: String) -> (String, Meta) {
+    let msg = parse_message(line, Variant::Either);
+    let hostname = msg.hostname.map(|h| h.to_string());
 
     // Rebuild what followed the syslog header by slicing the original line from
     // where the tag starts — searching after the hostname so a host and tag with
@@ -382,27 +405,13 @@ fn enqueue(state: &Arc<AppState>, tx: &mpsc::Sender<WorkItem>, ip: IpAddr, line:
     };
 
     let meta = Meta {
-        source_ip: ip_str,
+        source_ip,
         hostname,
         tag,
         body,
         received_at: Utc::now(),
     };
-
-    let item = WorkItem {
-        type_name,
-        raw: msg.msg.to_string(),
-        meta,
-    };
-
-    if tx.try_send(item).is_err() {
-        // Full channel (or closed): count the drop and warn occasionally so a
-        // sustained overload does not produce one log line per packet.
-        let n = DROPPED.fetch_add(1, Ordering::Relaxed) + 1;
-        if n % 1000 == 1 {
-            tracing::warn!("syslog write channel full; dropped {n} message(s) so far");
-        }
-    }
+    (msg.msg.to_string(), meta)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

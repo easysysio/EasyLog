@@ -29,6 +29,7 @@ pub mod linux;
 pub mod nginx;
 pub mod panos;
 pub mod unifi;
+pub mod windows;
 pub mod traefik;
 
 // Envelope metadata extracted from the syslog layer, passed to every parser.
@@ -204,6 +205,8 @@ impl Registry {
         types.insert(easywaf.name(), Box::new(easywaf));
         let linux = linux::Linux;
         types.insert(linux.name(), Box::new(linux));
+        let windows = windows::Windows;
+        types.insert(windows.name(), Box::new(windows));
         let general = general::General;
         types.insert(general.name(), Box::new(general));
         Registry { types }
