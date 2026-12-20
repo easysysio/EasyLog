@@ -24,7 +24,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration as StdDuration, Instant};
 
 use anyhow::{Result, bail};
-use chrono::{Duration, NaiveDateTime, Utc};
+use chrono::{Duration, NaiveDateTime, SubsecRound, Utc};
 use duckdb::{Connection, params};
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -297,8 +297,18 @@ impl SessionStore {
     // session. Expired rows are swept from the database on the way.
     // ─────────────────────────────────────────────────────────────────────────
     pub fn create(&self, conn: &Connection, username: &str, role: Role) -> Result<(String, Session)> {
+        self.create_at(conn, username, role, Utc::now().naive_utc())
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SessionStore::create_at(conn, username, role, now)
+    // create() at a given time, so tests can use a clock with nanoseconds as
+    // Linux's has. The time is cut to whole microseconds, which is what the
+    // database keeps, so a session read back after a restart is the same.
+    // ─────────────────────────────────────────────────────────────────────────
+    fn create_at(&self, conn: &Connection, username: &str, role: Role, now: NaiveDateTime) -> Result<(String, Session)> {
+        let now = now.trunc_subsecs(6);
         let token = random_hex(32);
-        let now = Utc::now().naive_utc();
         let session = Session {
             username: username.to_string(),
             role,
@@ -522,6 +532,7 @@ fn account_key(ip: &str, username: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Timelike;
 
     fn conn() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -542,6 +553,17 @@ mod tests {
         assert_ne!(stored, token);
         assert_eq!(stored, token_hash(&token));
         // A restart finds it again.
+        assert_eq!(SessionStore::load(&conn).unwrap().get(&token), Some(session));
+    }
+
+    #[test]
+    fn a_session_survives_a_restart_unchanged_with_a_nanosecond_clock() {
+        // Linux's clock has nanoseconds; the database keeps microseconds.
+        let conn = conn();
+        let store = SessionStore::default();
+        conn.execute("INSERT INTO users (username, password_hash) VALUES ('alice', 'x')", []).unwrap();
+        let now = Utc::now().naive_utc().with_nanosecond(123_456_789).unwrap();
+        let (token, session) = store.create_at(&conn, "alice", Role::Admin, now).unwrap();
         assert_eq!(SessionStore::load(&conn).unwrap().get(&token), Some(session));
     }
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The 1.0.0 release build failed on its tests, so 1.0.0 was never
+  published.** A session's expiry time kept nanoseconds in memory but only
+  microseconds in the database, so on Linux a session read back after a
+  restart didn't match exactly. Signing in wasn't affected. Session times are
+  now kept to whole microseconds throughout.
+
 ### Changed
 
 - The release workflow uses `action-gh-release` 3.0.6, a maintenance release.
