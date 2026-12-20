@@ -12,9 +12,11 @@
 //   render    the on-screen table, newest first, `limit` lines at a time
 //   download  the same lines as a .log file, streamed
 //
-// The download reads in batches and releases the database lock between them: a
-// large export must not hold the single connection long enough to stall
-// ingestion, which is still writing while someone downloads.
+// The download reads in batches, each continuing from the last line the one
+// before it read (by timestamp, then row id), so every batch costs the same
+// and lines arriving meanwhile can't shift the batches into repeating or
+// skipping lines. It reads through the pages' own connections and lets go of
+// one between batches, so a long export doesn't hold up the other pages.
 // =============================================================================
 
 use std::sync::Arc;
@@ -61,7 +63,7 @@ pub(crate) fn render(
     vals: &[Value],
     limit: usize,
 ) -> Result<Html<String>, AppError> {
-    let conn = state.db.lock().expect("db mutex poisoned");
+    let conn = state.reader.get();
     let sql = format!(
         "SELECT CAST(ts AS VARCHAR), raw FROM {table} {where_clause} \
          ORDER BY ts DESC LIMIT {}",
@@ -90,9 +92,10 @@ pub(crate) fn render(
 
 // ─────────────────────────────────────────────────────────────────────────────
 // download(state, table, where_clause, vals, filename)
-// Streams every matching line, newest first, as a plain .log attachment. Reads
-// EXPORT_BATCH rows at a time, taking and releasing the database lock for each
-// batch so ingestion keeps flowing during a long export.
+// Streams every matching line, newest first, as a plain .log attachment, read
+// EXPORT_BATCH rows at a time (see batch_sql). Only lines received before the
+// download started are included: newer ones have later timestamps than the
+// first batch and are never reached.
 // ─────────────────────────────────────────────────────────────────────────────
 pub(crate) fn download(
     state: &Arc<AppState>,
@@ -110,49 +113,30 @@ pub(crate) fn download(
     // Blocking DuckDB work belongs off the async runtime's worker threads.
     tokio::task::spawn_blocking(move || {
         let mut sent = 0usize;
+        // Where the previous batch stopped: its last line's timestamp and row id.
+        let mut after: Option<(String, i64)> = None;
         loop {
-            let batch = {
-                let conn = match state.db.lock() {
-                    Ok(conn) => conn,
-                    Err(_) => break,
-                };
-                let sql = format!(
-                    "SELECT CAST(ts AS VARCHAR), raw FROM {table} {where_clause} \
-                     ORDER BY ts DESC LIMIT {EXPORT_BATCH} OFFSET {sent}"
-                );
-                let read = (|| -> anyhow::Result<Vec<String>> {
-                    let mut stmt = conn.prepare(&sql)?;
-                    let rows = stmt
-                        .query_map(params_from_iter(vals.iter()), |r| {
-                            let ts: Option<String> = r.get(0)?;
-                            let line: Option<String> = r.get(1)?;
-                            Ok(format!(
-                                "{} {}\n",
-                                ts.unwrap_or_default(),
-                                line.unwrap_or_default()
-                            ))
-                        })?
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Ok(rows)
-                })();
-                match read {
-                    Ok(rows) => rows,
-                    Err(e) => {
-                        tracing::error!("raw export failed: {e:#}");
-                        break;
-                    }
+            let read = {
+                let conn = state.reader.get();
+                read_batch(&conn, &table, &where_clause, &vals, after.as_ref())
+            }; // connection released here, before anything is sent
+            let batch = match read {
+                Ok(batch) => batch,
+                Err(e) => {
+                    tracing::error!("raw export failed: {e:#}");
+                    break;
                 }
-            }; // lock released here, before anything is sent
-
-            if batch.is_empty() {
-                break;
-            }
+            };
+            let Some(last) = batch.last() else { break };
+            after = Some((last.ts.clone(), last.rowid));
+            let full = batch.len() == EXPORT_BATCH;
             sent += batch.len();
-            if tx.blocking_send(Ok(batch.concat())).is_err() {
+            let text: String = batch.iter().map(|r| format!("{} {}\n", r.ts, r.line)).collect();
+            if tx.blocking_send(Ok(text)).is_err() {
                 // The client went away mid-download.
                 return;
             }
-            if batch.len() < EXPORT_BATCH {
+            if !full {
                 break;
             }
             if sent >= EXPORT_MAX {
@@ -178,8 +162,97 @@ pub(crate) fn download(
         .into_response()
 }
 
+// One exported line, with what the next batch needs to continue after it.
+struct ExportRow {
+    ts: String,
+    rowid: i64,
+    line: String,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// batch_sql(table, where_clause, continuing)
+// The query for one export batch: newest first, ties in time broken by row id,
+// and — when `continuing` — only rows that sort after the previous batch's
+// last one, whose timestamp and row id are bound after the filter's values.
+// ─────────────────────────────────────────────────────────────────────────────
+fn batch_sql(table: &str, where_clause: &str, continuing: bool) -> String {
+    let mut clause = where_clause.trim().to_string();
+    if continuing {
+        let after = "(ts < CAST(? AS TIMESTAMP) OR (ts = CAST(? AS TIMESTAMP) AND rowid < ?))";
+        clause = if clause.is_empty() { format!("WHERE {after}") } else { format!("{clause} AND {after}") };
+    }
+    format!(
+        "SELECT CAST(ts AS VARCHAR), rowid, raw FROM {table} {clause} \
+         ORDER BY ts DESC, rowid DESC LIMIT {EXPORT_BATCH}"
+    )
+}
+
+// Reads one export batch (see batch_sql).
+fn read_batch(
+    conn: &duckdb::Connection,
+    table: &str,
+    where_clause: &str,
+    vals: &[Value],
+    after: Option<&(String, i64)>,
+) -> anyhow::Result<Vec<ExportRow>> {
+    let mut bound = vals.to_vec();
+    if let Some((ts, rowid)) = after {
+        bound.extend([Value::Text(ts.clone()), Value::Text(ts.clone()), Value::BigInt(*rowid)]);
+    }
+    let mut stmt = conn.prepare(&batch_sql(table, where_clause, after.is_some()))?;
+    let rows = stmt
+        .query_map(params_from_iter(bound.iter()), |r| {
+            Ok(ExportRow {
+                ts: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                rowid: r.get(1)?,
+                line: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 // Names the download after the log type and the moment it was taken, so several
 // exports don't collide in a downloads folder.
 pub(crate) fn filename(table: &str) -> String {
     format!("easylog-{table}-{}.log", chrono::Utc::now().format("%Y%m%d-%H%M%S"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Batches continue strictly after the last row read, so rows that share a
+    // timestamp are neither repeated nor skipped, and the filter's own values
+    // stay first.
+    #[test]
+    fn export_batches_continue_without_repeats_or_gaps() {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t (ts TIMESTAMP, raw VARCHAR, kind VARCHAR);
+             INSERT INTO t SELECT TIMESTAMP '2026-12-01 00:00:00' + to_seconds(i // 7), 'line ' || i, \
+               CASE WHEN i % 2 = 0 THEN 'a' ELSE 'b' END FROM range(12000) r(i);",
+        )
+        .unwrap();
+        let filter = "WHERE kind = ?";
+        let vals = vec![Value::Text("a".into())];
+        let mut seen = Vec::new();
+        let mut after: Option<(String, i64)> = None;
+        loop {
+            let batch = read_batch(&conn, "t", filter, &vals, after.as_ref()).unwrap();
+            let Some(last) = batch.last() else { break };
+            after = Some((last.ts.clone(), last.rowid));
+            let full = batch.len() == EXPORT_BATCH;
+            seen.extend(batch.into_iter().map(|r| r.line));
+            if !full {
+                break;
+            }
+        }
+        let mut unique = seen.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(seen.len(), 6000);
+        assert_eq!(unique.len(), 6000);
+        assert!(batch_sql("t", "", true).starts_with("SELECT") && batch_sql("t", "", true).contains("WHERE (ts <"));
+    }
 }

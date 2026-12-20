@@ -20,7 +20,7 @@ use axum::{
     body::Body,
     extract::{ConnectInfo, Path, Request, State},
     http::Uri,
-    http::{HeaderMap, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -84,6 +84,7 @@ const FAVICON: &[u8] = include_bytes!("../../static/favicon.svg");
 // ─────────────────────────────────────────────────────────────────────────────
 pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
     let port = state.config.web_port;
+    let bind = state.config.web_bind.trim().to_string();
 
     // Routes that require an authenticated session. Dashboards live under their
     // navigation category (/web/apache, later /firewall/…); the old flat paths
@@ -140,15 +141,39 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
         .route("/favicon.ico", get(favicon))
         .route("/static/{*path}", get(static_asset))
         .merge(protected)
+        .layer(middleware::from_fn(security_headers))
         .with_state(WebState(state));
 
-    let addr = format!("0.0.0.0:{port}");
-    let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("EasyLog web listening on http://{addr}");
+    let listener = TcpListener::bind((bind.as_str(), port))
+        .await
+        .map_err(|e| anyhow::anyhow!("binding the web UI to {bind}:{port}: {e}"))?;
+    tracing::info!("EasyLog web listening on {bind}:{port}");
     // into_make_service_with_connect_info exposes the peer address, which the
     // audit log records alongside each action.
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// security_headers — middleware on every response
+// Tells the browser not to show EasyLog inside another site's frame (so no
+// page can trick a signed-in user into clicking EasyLog's buttons), not to
+// guess content types, and not to send EasyLog URLs — which carry filters and
+// searches — to other sites. Pages, unlike the built-in assets, are never
+// cached, so they can't be read back from the browser after signing out.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn security_headers(req: Request, next: Next) -> Response {
+    let cacheable = req.uri().path().starts_with("/static/") || req.uri().path() == "/favicon.ico";
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'none'"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    if !cacheable {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    res
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -276,8 +301,10 @@ pub(crate) fn timeline_window(from: i64, to: i64) -> (Vec<(i64, String)>, String
 // no timestamptz arithmetic (and therefore no ICU extension) is involved.
 // ─────────────────────────────────────────────────────────────────────────────
 pub(crate) fn window_sql(from: i64, to: i64) -> (String, Vec<String>) {
+    // The window comes from the URL: a time outside what a timestamp can hold
+    // is clamped, so a hand-edited link can't make the query fail.
     let fmt = |epoch: i64| {
-        chrono::DateTime::from_timestamp(epoch, 0)
+        chrono::DateTime::from_timestamp(epoch.clamp(0, MAX_EPOCH), 0)
             .map(|t| t.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string())
             .unwrap_or_default()
     };
@@ -286,6 +313,23 @@ pub(crate) fn window_sql(from: i64, to: i64) -> (String, Vec<String>) {
         vec![fmt(from), fmt(to)],
     )
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// search_sql(columns, q)
+// The condition for a dashboard's free-text search: the term appears, in any
+// case, in any of `columns`, with the term bound once per column (never
+// interpolated). A plain substring test: `%` and `_` are ordinary characters,
+// not wildcards, and it is several times faster than ILIKE, which matters
+// because every panel of the page repeats it.
+// ─────────────────────────────────────────────────────────────────────────────
+pub(crate) fn search_sql(columns: &[&str], q: &str) -> (String, Vec<String>) {
+    let ors: Vec<String> = columns.iter().map(|c| format!("contains(lower({c}), ?)")).collect();
+    let term = q.to_lowercase();
+    (format!("({})", ors.join(" OR ")), vec![term; columns.len()])
+}
+
+// The last second of year 9999: the latest a pinned window can reach.
+const MAX_EPOCH: i64 = 253_402_300_799;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // window_label(from, to)
@@ -445,6 +489,26 @@ pub(crate) fn chrome(ctx: &mut tera::Context, state: &AppState) {
     }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// blocking(f)
+// Runs a page's database work on a blocking thread, with the signed-in session
+// still available to it (CURRENT is task-local, so it is carried over). The
+// async threads also receive syslog and serve every other request; a slow query
+// held on one of them used to stall the whole server.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn blocking<T, F>(f: F) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, AppError> + Send + 'static,
+{
+    let session = CURRENT.try_with(|s| s.clone()).ok();
+    tokio::task::spawn_blocking(move || match session {
+        Some(s) => CURRENT.sync_scope(s, f),
+        None => f(),
+    })
+    .await?
+}
+
 // The account behind a request, for the audit log: the signed-in user, or "-"
 // when there is no session yet (sign-in, first-run setup).
 fn actor(addr: SocketAddr) -> Actor {
@@ -528,7 +592,8 @@ async fn login_submit(
         Ok(Html(state.tera.render("login.html", &ctx)?).into_response())
     };
 
-    if let Some(wait) = state.throttle.blocked_for(&ip, &username) {
+    // Counts this attempt before the password is checked (see auth::Throttle).
+    if let Some(wait) = state.throttle.attempt(&ip, &username) {
         audit::record("login.blocked", &who, "too many failed sign-ins");
         let minutes = wait.as_secs().div_ceil(60).max(1);
         let plural = if minutes == 1 { "" } else { "s" };
@@ -541,9 +606,8 @@ async fn login_submit(
     };
     let hash = account.as_ref().map(|a| a.password_hash.clone());
     let password = form.password;
-    let ok = tokio::task::spawn_blocking(move || auth::check_password(hash.as_deref(), &password)).await?;
+    let ok = auth::verify(hash, password).await?;
     if !ok {
-        state.throttle.failed(&ip, &username);
         // Failed attempts are the ones worth having a record of.
         audit::record("login.failure", &who, "invalid username or password");
         tokio::time::sleep(FAILURE_DELAY).await;
@@ -614,7 +678,7 @@ async fn setup_submit(
         return render_err(&format!("{}.", capitalized(&e.to_string())));
     }
     let password = form.password;
-    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password)).await??;
+    let hash = auth::hash_new(password).await?;
 
     let created = {
         let conn = state.db.lock().expect("db mutex poisoned");
@@ -665,6 +729,11 @@ async fn logout(
 // Home page — short intro plus source/log-type counts.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn home(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppError> {
+    blocking(move || home_page(state)).await
+}
+
+// The home page itself, on a blocking thread.
+fn home_page(state: Arc<AppState>) -> Result<Html<String>, AppError> {
     let cutoff = (Utc::now() - Duration::hours(24))
         .naive_utc()
         .format("%Y-%m-%d %H:%M:%S")
@@ -687,7 +756,7 @@ async fn home(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppErr
     let union_sql = overview_union(&state.registry);
 
     {
-        let conn = state.db.lock().expect("db mutex poisoned");
+        let conn = state.reader.get();
 
         // Totals and the last-24h count, per type, in one pass.
         let mut s = conn.prepare(&format!(
@@ -978,7 +1047,12 @@ struct RecentRow {
 async fn apache_recent(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<RecentRow>>, AppError> {
-    let conn = state.db.lock().expect("db mutex poisoned");
+    blocking(move || recent_rows(&state)).await
+}
+
+// The rows for apache_recent, on a blocking thread.
+fn recent_rows(state: &AppState) -> Result<Json<Vec<RecentRow>>, AppError> {
+    let conn = state.reader.get();
     let mut stmt = conn.prepare(
         r#"SELECT source_ip, remote_host, auth_user, CAST(ts AS VARCHAR),
                   method, path, protocol, status, bytes, user_agent,
@@ -1127,5 +1201,7 @@ mod tests {
         assert!(cond.contains(">= CAST(? AS TIMESTAMP)") && cond.contains("< CAST(? AS TIMESTAMP)"));
         assert_eq!(bounds, vec!["2026-09-01 02:00:00", "2026-09-01 03:00:00"]);
         assert_eq!(window_label(1_788_228_000, 1_788_231_600), "2026-09-01 02:00–03:00");
+        let (_, wild) = window_sql(-5, i64::MAX);
+        assert_eq!(wild, vec!["1970-01-01 00:00:00", "9999-12-31 23:59:59"]);
     }
 }

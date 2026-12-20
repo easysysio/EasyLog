@@ -5,6 +5,7 @@ EasyLog reads `/etc/easylog/easylog.toml` (override the path with the `EASYLOG_C
 ```toml
 syslog_bind = "0.0.0.0"   # address the UDP + TCP listeners bind to
 syslog_port = 514         # standard syslog; use 5514 to run without privileges
+web_bind    = "0.0.0.0"   # address the web UI binds to; "127.0.0.1" = this machine only
 web_port    = 3000        # web UI / dashboards
 db_path     = "/var/lib/easylog/easylog.duckdb"
 geo_db_path = ""          # external MaxMind .mmdb; empty = bundled DB-IP Lite
@@ -23,7 +24,7 @@ secure_cookies = false    # HTTPS-only session cookie (see "Serving EasyLog over
 
 Besides stdout (so `journalctl -u easylog` works as before), EasyLog writes two files under **`log_dir`**, created by the systemd unit:
 
-* **`easylog.log`** — operations: startup and configuration, which geolocation database is in use, retention prunes and compactions, and a per-minute ingest summary counting messages *received*, *stored*, *unparsed*, from an *unknown source*, dropped because the write queue was full, and *too long* — TCP lines over 64 KiB, the most a UDP message can carry, which are dropped so one sender can't make EasyLog hold an unbounded line in memory. That summary is the quickest way to tell whether a device is really sending, and whether its lines are being understood.
+* **`easylog.log`** — operations: startup and configuration, which geolocation database is in use, retention prunes and compactions, and a per-minute ingest summary counting messages *received*, *stored*, *unparsed*, from an *unknown source*, dropped because the write queue was full, *too long* — TCP lines over 64 KiB, the most a UDP message can carry, which are dropped so one sender can't make EasyLog hold an unbounded line in memory — and *refused TCP connections*: EasyLog accepts syslog over TCP only from registered sources, at most 512 connections at once, and closes a connection that has sent nothing for 15 minutes. That summary is the quickest way to tell whether a device is really sending, and whether its lines are being understood.
 * **`audit.log`** — who did what: sign-ins and failed attempts, sign-outs, first-run administrator creation, and sources added or removed, each with the account and the client address.
 
 Both roll daily and keep `log_keep_days` files (default 14), so there's nothing to configure in logrotate. If the directory can't be written — a source build running unprivileged, say — EasyLog logs a warning and continues on stdout instead of failing to start.
@@ -71,6 +72,9 @@ server {
 
 Caddy and Traefik send `X-Forwarded-Proto` on their own. If your proxy can't, set
 **`secure_cookies = true`** to mark the cookie Secure regardless.
+
+When the proxy runs on the same machine, set **`web_bind = "127.0.0.1"`** so the
+web UI can only be reached through it, not on port 3000 from the network.
 
 !!! warning
     Leave `secure_cookies` off if you browse to `http://<host>:3000` directly: a

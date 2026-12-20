@@ -51,6 +51,19 @@ const UDP_RECV_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 // carries on with the next line. Real access-log lines are a few KiB.
 const MAX_TCP_LINE: usize = 64 * 1024;
 
+// Most TCP connections open at once. Every connection holds a file handle, and
+// running out of them used to stop EasyLog, so connections beyond this are
+// closed straight away. Each sender normally keeps one open.
+const MAX_TCP_CONNECTIONS: usize = 512;
+
+// A TCP connection that sends nothing for this long is closed; a sender
+// reconnects when it next has something to send.
+const TCP_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+// How long the TCP listener waits after a failed accept (for example out of
+// file handles) before accepting again, instead of giving up.
+const ACCEPT_BACKOFF: std::time::Duration = std::time::Duration::from_millis(200);
+
 // Count of work items dropped because the channel was full. Used to emit a
 // throttled warning rather than one log line per dropped packet.
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -63,6 +76,9 @@ static STORED: AtomicU64 = AtomicU64::new(0);
 static UNPARSED: AtomicU64 = AtomicU64::new(0);
 static NO_SOURCE: AtomicU64 = AtomicU64::new(0);
 static TOO_LONG: AtomicU64 = AtomicU64::new(0);
+// TCP connections closed on arrival: from an address that isn't a source, or
+// over MAX_TCP_CONNECTIONS.
+static REFUSED: AtomicU64 = AtomicU64::new(0);
 
 // How often the summary is written.
 const STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -73,7 +89,7 @@ const STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 // an idle collector doesn't fill its log with zeroes.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn report_stats() {
-    let mut last = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut last = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     loop {
         tokio::time::sleep(STATS_INTERVAL).await;
         let now = (
@@ -83,23 +99,25 @@ async fn report_stats() {
             NO_SOURCE.load(Ordering::Relaxed),
             DROPPED.load(Ordering::Relaxed),
             TOO_LONG.load(Ordering::Relaxed),
+            REFUSED.load(Ordering::Relaxed),
         );
-        let (received, stored, unparsed, no_source, dropped, too_long) = (
+        let (received, stored, unparsed, no_source, dropped, too_long, refused) = (
             now.0 - last.0,
             now.1 - last.1,
             now.2 - last.2,
             now.3 - last.3,
             now.4 - last.4,
             now.5 - last.5,
+            now.6 - last.6,
         );
         last = now;
-        if received == 0 && no_source == 0 && too_long == 0 {
+        if received == 0 && no_source == 0 && too_long == 0 && refused == 0 {
             continue;
         }
         tracing::info!(
             "ingest: received {received}, stored {stored}, unparsed {unparsed}, \
              unknown source {no_source}, queue-full drops {dropped}, \
-             too long {too_long} (last {}s)",
+             too long {too_long}, refused TCP connections {refused} (last {}s)",
             STATS_INTERVAL.as_secs()
         );
     }
@@ -250,37 +268,75 @@ fn set_recv_buffer_force(sock: &Socket, bytes: usize) -> std::io::Result<()> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // serve_tcp(state, addr, tx)
-// Accepts TCP connections; reads newline-delimited syslog messages per conn and
-// enqueues each onto the writer channel (no DB lock on this path either). Lines
-// over MAX_TCP_LINE are dropped without ending the connection.
+// Accepts TCP syslog connections and reads newline-framed messages from each.
+// Only registered sources get a connection: any other address is closed on
+// arrival, as are connections beyond MAX_TCP_CONNECTIONS, so nobody can hold
+// EasyLog's file handles. A failed accept is logged and retried after a pause;
+// it used to end the listener, and with it the whole process. Idle connections
+// close after TCP_IDLE.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn serve_tcp(state: Arc<AppState>, addr: (String, u16), tx: mpsc::Sender<WorkItem>) -> Result<()> {
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!("syslog TCP listening on {}:{}", addr.0, addr.1);
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_TCP_CONNECTIONS));
+    let mut accept_errors = 0u64;
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                accept_errors += 1;
+                if accept_errors % 100 == 1 {
+                    tracing::warn!("syslog TCP accept failed ({accept_errors} so far): {e}");
+                }
+                tokio::time::sleep(ACCEPT_BACKOFF).await;
+                continue;
+            }
+        };
+        let ip = peer.ip().to_canonical();
+        if !is_source(&state, ip) {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+            tracing::debug!("refused TCP syslog from {ip}: not a source");
+            continue; // dropping the stream closes it
+        }
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            let n = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % 100 == 1 {
+                tracing::warn!("syslog TCP: {MAX_TCP_CONNECTIONS} connections already open; refusing more");
+            }
+            continue;
+        };
         let state = state.clone();
         let tx = tx.clone();
         tokio::spawn(async move {
-            let ip = peer.ip();
+            let _slot = slot; // held for the life of the connection
             let mut reader = BufReader::new(stream);
             let mut buf = Vec::new();
             loop {
-                match read_line(&mut reader, &mut buf, MAX_TCP_LINE).await {
-                    Ok(TcpLine::Message(line)) => enqueue(&state, &tx, ip, &line),
-                    Ok(TcpLine::TooLong) => {
+                let next = tokio::time::timeout(TCP_IDLE, read_line(&mut reader, &mut buf, MAX_TCP_LINE)).await;
+                match next {
+                    Ok(Ok(TcpLine::Message(line))) => enqueue(&state, &tx, ip, &line),
+                    Ok(Ok(TcpLine::TooLong)) => {
                         TOO_LONG.fetch_add(1, Ordering::Relaxed);
                         tracing::debug!("dropped a TCP line over {MAX_TCP_LINE} bytes from {ip}");
                     }
-                    Ok(TcpLine::End) => break,
-                    Err(e) => {
+                    Ok(Ok(TcpLine::End)) => break,
+                    Ok(Err(e)) => {
                         tracing::debug!("tcp read error from {ip}: {e}");
+                        break;
+                    }
+                    Err(_) => {
+                        tracing::debug!("closing idle TCP connection from {ip}");
                         break;
                     }
                 }
             }
         });
     }
+}
+
+// Whether `ip` is a registered source.
+fn is_source(state: &AppState, ip: IpAddr) -> bool {
+    state.sources.read().expect("sources lock poisoned").contains_key(&ip.to_string())
 }
 
 // One result of read_line: a line, a line dropped for being over the limit, or
@@ -353,7 +409,9 @@ fn to_line(buf: &[u8]) -> String {
 // ─────────────────────────────────────────────────────────────────────────────
 fn enqueue(state: &Arc<AppState>, tx: &mpsc::Sender<WorkItem>, ip: IpAddr, line: &str) {
     RECEIVED.fetch_add(1, Ordering::Relaxed);
-    let ip_str = ip.to_string();
+    // An IPv4 sender reaching a dual-stack socket shows up as ::ffff:a.b.c.d;
+    // sources are stored in canonical form, so compare like with like.
+    let ip_str = ip.to_canonical().to_string();
 
     let type_name = {
         let map = state.sources.read().expect("sources lock poisoned");
@@ -419,7 +477,9 @@ pub(crate) fn envelope(line: &str, source_ip: String) -> (String, Meta) {
 // The sole DB writer. Blocks for the next work item, then greedily drains up to
 // BATCH_MAX items already waiting in the channel and flushes them in a single
 // transaction — amortizing the DB lock and DuckDB's per-statement commit cost
-// across the whole batch. Runs until the channel is closed (all senders gone).
+// across the whole batch. The flush runs on a blocking thread, so waiting for
+// the database never holds up the async threads that receive syslog. Runs
+// until the channel is closed (all senders gone).
 // ─────────────────────────────────────────────────────────────────────────────
 async fn writer_task(state: Arc<AppState>, mut rx: mpsc::Receiver<WorkItem>) -> Result<()> {
     let mut batch: Vec<WorkItem> = Vec::with_capacity(BATCH_MAX);
@@ -439,7 +499,13 @@ async fn writer_task(state: Arc<AppState>, mut rx: mpsc::Receiver<WorkItem>) -> 
             }
         }
 
-        flush_batch(&state, &mut batch);
+        let flushing = state.clone();
+        let mut full = std::mem::take(&mut batch);
+        batch = tokio::task::spawn_blocking(move || {
+            flush_batch(&flushing, &mut full);
+            full
+        })
+        .await?;
     }
 }
 

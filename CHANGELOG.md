@@ -32,6 +32,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Syslog over TCP can no longer be used to stop EasyLog.** Opening a few
+  hundred idle connections to the syslog port used up EasyLog's open files
+  and made it exit. Now:
+  - only registered sources get a connection; others are closed at once
+  - at most 512 connections are open at a time
+  - a connection idle for 15 minutes is closed
+  - a failed connection is logged and EasyLog carries on
+  - the service may open up to 65,536 files
+
+  Refused connections are counted in the per-minute ingest summary.
+- **Sign-in blocking can't be bypassed by guessing in parallel.** Each
+  attempt now counts before its password is checked, and at most four
+  password checks run at once.
+- **Browser protections:** pages can't be shown inside another site's frame
+  (clickjacking), and aren't kept in the browser's cache after signing out.
+  Browsers are also told not to guess file types or send EasyLog addresses to
+  other sites.
+- **Confirmation prompts no longer place names inside page scripts.**
 - **Real sign-in sessions.** The session cookie used to be the signed
   username with no expiry, so there was no way to end a session from the
   server. A session is now a random token that EasyLog looks up. It ends
@@ -52,6 +70,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A slow page no longer freezes EasyLog.** Database work used to run on the
+  threads that also receive syslog and answer every request, so ten searches
+  at once stalled everything for seconds. Pages now read through their own
+  database connections on separate threads, and log writing never waits for
+  them.
+- **Search is about 2.5 times faster,** and `%` and `_` in a search are
+  plain characters rather than wildcards.
+- **Downloads are much faster and never repeat or skip lines.** Downloading
+  500,000 lines took 37 seconds and now takes about one, because each batch
+  continues from where the last one stopped.
+- **A malformed time range in a link** no longer gives "internal error".
+- **Source addresses are matched in standard form,** so an IPv6 address typed
+  in capitals or with leading zeros now receives its logs. Existing sources
+  match too.
 - **Signing in no longer pauses log ingestion.** The password check, which is
   slow on purpose, used to run while holding the database lock.
 - **First-run setup can't create two admins** if the form is submitted twice
@@ -59,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **New `web_bind` setting:** set it to `127.0.0.1` to keep the web UI to the
+  machine itself, behind a reverse proxy. The default is unchanged.
 - The menu bar shows who is signed in.
 - **Upgrading:** the existing account becomes an Admin and keeps its password.
 

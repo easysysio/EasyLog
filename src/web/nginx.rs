@@ -24,5 +24,5 @@ pub async fn dashboard(
     State(state): State<Arc<AppState>>,
     Query(filter): Query<Filter>,
 ) -> Result<Response, AppError> {
-    render(&state, filter, "nginx", "/web/nginx", "Nginx", "apache.html")
+    super::blocking(move || render(&state, filter, "nginx", "/web/nginx", "Nginx", "apache.html")).await
 }

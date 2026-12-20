@@ -58,7 +58,10 @@ pub fn load_map(conn: &Connection) -> Result<HashMap<String, Source>> {
     let mut map = HashMap::new();
     for s in rows {
         let s = s?;
-        map.insert(s.ip.clone(), s);
+        // Keyed by the canonical address, so a source saved before addresses
+        // were normalised (say, IPv6 in capitals) still matches its traffic.
+        let key = s.ip.parse::<std::net::IpAddr>().map(|ip| ip.to_canonical().to_string()).unwrap_or_else(|_| s.ip.clone());
+        map.insert(key, s);
     }
     Ok(map)
 }
@@ -66,8 +69,8 @@ pub fn load_map(conn: &Connection) -> Result<HashMap<String, Source>> {
 // ─────────────────────────────────────────────────────────────────────────────
 // add(conn, name, ip, log_type)
 // Inserts a source, or updates name/log_type if the IP already exists. Validates
-// that name/ip are non-empty and that the IP parses; the caller validates that
-// the log type is registered.
+// that name/ip are non-empty and that the IP parses, and stores the IP in
+// canonical form; the caller validates that the log type is registered.
 // ─────────────────────────────────────────────────────────────────────────────
 pub fn add(conn: &Connection, name: &str, ip: &str, log_type: &str) -> Result<()> {
     let name = name.trim();
@@ -75,9 +78,12 @@ pub fn add(conn: &Connection, name: &str, ip: &str, log_type: &str) -> Result<()
     if name.is_empty() {
         bail!("name is required");
     }
-    if ip.parse::<std::net::IpAddr>().is_err() {
+    // Stored in canonical form (lowercase IPv6, no leading zeros, IPv4 rather
+    // than IPv4-mapped IPv6), the form incoming syslog is matched in.
+    let Ok(parsed) = ip.parse::<std::net::IpAddr>() else {
         bail!("'{ip}' is not a valid IP address");
-    }
+    };
+    let ip = parsed.to_canonical().to_string();
     conn.execute(
         r#"INSERT INTO sources (ip, name, log_type) VALUES (?, ?, ?)
            ON CONFLICT (ip) DO UPDATE SET name = excluded.name,
@@ -94,4 +100,26 @@ pub fn add(conn: &Connection, name: &str, ip: &str, log_type: &str) -> Result<()
 pub fn remove(conn: &Connection, ip: &str) -> Result<()> {
     conn.execute("DELETE FROM sources WHERE ip = ?", params![ip.trim()])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Addresses are matched in canonical form, however they were typed or
+    // stored before.
+    #[test]
+    fn sources_match_by_canonical_address() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        add(&conn, "v6", " 2001:DB8:0000::0001 ", "linux").unwrap();
+        add(&conn, "mapped", "::ffff:192.0.2.7", "linux").unwrap();
+        assert!(add(&conn, "bad", "not-an-ip", "linux").is_err());
+        // A row saved by an older version, as typed.
+        conn.execute("INSERT INTO sources (ip, name, log_type) VALUES ('2001:DB8::AB', 'old', 'linux')", []).unwrap();
+        let map = load_map(&conn).unwrap();
+        let mut keys: Vec<_> = map.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, vec!["192.0.2.7", "2001:db8::1", "2001:db8::ab"]);
+    }
 }

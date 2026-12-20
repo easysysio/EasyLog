@@ -41,5 +41,5 @@ pub async fn dashboard(
     State(state): State<Arc<AppState>>,
     Query(filter): Query<Filter>,
 ) -> Result<Response, AppError> {
-    super::proxy::render(&state, filter, &SPEC)
+    super::blocking(move || super::proxy::render(&state, filter, &SPEC)).await
 }

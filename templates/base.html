@@ -250,6 +250,13 @@
       }
       el.textContent = 'Time: ' + text;
     });
+    // Forms that need a second thought say so in data-confirm. The question is
+    // read as text from the attribute, never placed inside script, so a name
+    // in it can't break out and run as code.
+    document.addEventListener('submit', function (e) {
+      var question = e.target.getAttribute && e.target.getAttribute('data-confirm');
+      if (question && !window.confirm(question)) e.preventDefault();
+    });
     // Initialize Bootstrap tooltips (timeline bars).
     document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) {
       new bootstrap.Tooltip(el);

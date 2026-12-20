@@ -194,6 +194,7 @@ EasyLog reads `config/easylog.toml` by default (override the path with the
 ```toml
 syslog_bind = "0.0.0.0"   # address the UDP+TCP listeners bind to
 syslog_port = 514         # standard syslog; use 5514 to run without privileges
+web_bind    = "0.0.0.0"   # address the web UI binds to; "127.0.0.1" = this machine only
 web_port    = 3000        # web UI / dashboards
 db_path     = "easylog.duckdb"
 geo_db_path = ""          # external MaxMind .mmdb; empty = bundled DB-IP Lite
@@ -215,7 +216,7 @@ files under `log_dir`:
 
 | File | Contents |
 |------|----------|
-| `easylog.log` | Startup and config, geolocation database in use, retention prunes and compactions, and a per-minute ingest summary: received, stored, unparsed, unknown source, queue-full drops, too long (TCP lines over 64 KiB, dropped) |
+| `easylog.log` | Startup and config, geolocation database in use, retention prunes and compactions, and a per-minute ingest summary: received, stored, unparsed, unknown source, queue-full drops, too long (TCP lines over 64 KiB, dropped), refused TCP connections (not a source, or over 512 open) |
 | `audit.log` | Actions through the UI — sign-ins and failed attempts, sign-outs, first-run admin creation, sources added and removed — each with the account and client address |
 
 Both roll daily and keep `log_keep_days` files, so logrotate isn't needed. The

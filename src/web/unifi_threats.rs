@@ -251,11 +251,9 @@ impl Filter {
             vals.push(Value::Int(port));
         }
         if let Some(q) = &self.q {
-            let ors: Vec<String> = SEARCH_COLUMNS.iter().map(|c| format!("{c} ILIKE ?")).collect();
-            conds.push(format!("({})", ors.join(" OR ")));
-            for _ in SEARCH_COLUMNS {
-                vals.push(Value::Text(format!("%{q}%")));
-            }
+            let (cond, bound) = super::search_sql(&SEARCH_COLUMNS, q);
+            conds.push(cond);
+            vals.extend(bound.into_iter().map(Value::Text));
         }
         // A pinned window (a clicked timeline bar) bounds the query; the range
         // then only decides how the timeline is bucketed.
@@ -454,7 +452,7 @@ pub async fn dashboard(
     State(state): State<Arc<AppState>>,
     Query(filter): Query<Filter>,
 ) -> Result<Response, AppError> {
-    render(&state, filter)
+    super::blocking(move || render(&state, filter)).await
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -515,7 +513,7 @@ fn render(state: &Arc<AppState>, raw: Filter) -> Result<Response, AppError> {
         .into_response());
     }
 
-    let conn = state.db.lock().expect("db mutex poisoned");
+    let conn = state.reader.get();
 
     // Any rows at all (ignoring range/filter) — decides the "no threats yet" state.
     let total_rows: i64 = conn.query_row(&format!("SELECT count(*) FROM {TABLE}"), [], |r| r.get(0))?;

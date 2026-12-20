@@ -111,7 +111,7 @@ async fn new_hash(password: String, confirm: &str) -> Result<Result<String, Stri
     if let Err(e) = auth::check_new_password(&password) {
         return Ok(Err(sentence(&e)));
     }
-    Ok(Ok(tokio::task::spawn_blocking(move || auth::hash_password(&password)).await??))
+    Ok(Ok(auth::hash_new(password).await?))
 }
 
 #[derive(Deserialize)]
@@ -337,7 +337,7 @@ pub(super) async fn change_own_password(
 ) -> Result<Response, AppError> {
     let username = me();
     let ip = addr.ip().to_string();
-    if state.throttle.blocked_for(&ip, &username).is_some() {
+    if state.throttle.attempt(&ip, &username).is_some() {
         return render_account(&state, Some("Too many wrong passwords. Try again later.".into()), None);
     }
     let account = {
@@ -349,12 +349,12 @@ pub(super) async fn change_own_password(
     };
     let current = form.current;
     let stored = account.password_hash.clone();
-    let ok = tokio::task::spawn_blocking(move || auth::check_password(Some(&stored), &current)).await?;
+    let ok = auth::verify(Some(stored), current).await?;
     if !ok {
-        state.throttle.failed(&ip, &username);
         audit::record("account.password", &actor(addr), "refused: wrong current password");
         return render_account(&state, Some("Your current password is wrong.".into()), None);
     }
+    state.throttle.succeeded(&ip, &username);
     let hash = match new_hash(form.password, &form.confirm).await? {
         Ok(hash) => hash,
         Err(msg) => return render_account(&state, Some(msg), None),

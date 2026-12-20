@@ -104,10 +104,13 @@ pub async fn serve(state: Arc<AppState>) -> Result<()> {
 
     tokio::time::sleep(FIRST_PRUNE_DELAY).await;
     loop {
-        let result = {
-            let conn = state.db.lock().expect("db mutex poisoned");
-            prune(&conn, &state.registry, retention_days)
-        };
+        // On a blocking thread: a large first prune can take a while.
+        let pruning = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let conn = pruning.db.lock().expect("db mutex poisoned");
+            prune(&conn, &pruning.registry, retention_days)
+        })
+        .await?;
         if let Err(e) = result {
             tracing::warn!("retention: prune failed: {e:#}");
         }

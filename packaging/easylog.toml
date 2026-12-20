@@ -11,6 +11,10 @@ syslog_bind = "0.0.0.0"
 # service may bind it without running as root. Change to e.g. 5514 if preferred.
 syslog_port = 514
 
+# Address the web UI binds to. Set "127.0.0.1" to keep it to this machine,
+# when it is reached only through a reverse proxy on the same host.
+web_bind = "0.0.0.0"
+
 # Port for the web UI / dashboards.
 web_port = 3000
 

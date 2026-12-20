@@ -373,6 +373,26 @@ fn token_hash(token: &str) -> String {
     to_hex(&Sha256::digest(token.as_bytes()))
 }
 
+/// How many password hashes may be computed at once. Each takes a CPU core for
+/// a fraction of a second on purpose, so a flood of sign-ins must queue rather
+/// than take every core.
+static PASSWORD_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// verify(hash, password) / hash_new(password)
+// check_password and hash_password for async code: on a blocking thread, and
+// at most PASSWORD_WORK at a time.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn verify(hash: Option<String>, password: String) -> Result<bool> {
+    let _turn = PASSWORD_WORK.acquire().await?;
+    Ok(tokio::task::spawn_blocking(move || check_password(hash.as_deref(), &password)).await?)
+}
+
+pub async fn hash_new(password: String) -> Result<String> {
+    let _turn = PASSWORD_WORK.acquire().await?;
+    tokio::task::spawn_blocking(move || hash_password(&password)).await?
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // random_password()
 // A 16-character password from letters and digits that can't be mistaken for
@@ -425,7 +445,8 @@ pub fn same_secret(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Failed sign-ins remembered per key, to slow guessing down. Two keys are
+/// Sign-in attempts remembered per key, to slow guessing down. Every attempt
+/// counts as a failure until its password proves right (see attempt). Two keys are
 /// counted for each failure: the address alone and the address with the
 /// username. Five failures for one account from one address, or twenty for
 /// any accounts from one address, within FAILURE_WINDOW block that key until
@@ -443,51 +464,52 @@ const MAX_PER_ADDRESS: usize = 20;
 
 impl Throttle {
     // ─────────────────────────────────────────────────────────────────────────
-    // Throttle::blocked_for(ip, username)
-    // None if a sign-in may be tried now; otherwise how long until it may.
+    // Throttle::attempt(ip, username)
+    // Called before a password is checked. If the address or the account is
+    // blocked, returns how long until it may try again. Otherwise counts the
+    // attempt as a failure straight away — checking and counting in one step,
+    // so simultaneous guesses can't all pass before any of them is counted —
+    // and returns None. A right password takes the count back (succeeded).
+    // Keys with nothing recent are dropped, so the map stays as small as the
+    // recent failures.
     // ─────────────────────────────────────────────────────────────────────────
-    pub fn blocked_for(&self, ip: &str, username: &str) -> Option<StdDuration> {
+    pub fn attempt(&self, ip: &str, username: &str) -> Option<StdDuration> {
         let mut failures = self.failures.lock().expect("throttle lock poisoned");
         let now = Instant::now();
-        let mut wait = None;
-        for (key, max) in [(account_key(ip, username), MAX_PER_ACCOUNT), (ip.to_string(), MAX_PER_ADDRESS)] {
-            if let Some(times) = failures.get_mut(&key) {
-                while times.front().is_some_and(|t| now.duration_since(*t) >= FAILURE_WINDOW) {
-                    times.pop_front();
-                }
-                if times.len() >= max {
-                    let oldest = times[times.len() - max];
-                    let left = FAILURE_WINDOW.saturating_sub(now.duration_since(oldest));
-                    wait = Some(wait.map_or(left, |w: StdDuration| w.max(left)));
-                }
+        failures.retain(|_, times| {
+            while times.front().is_some_and(|t| now.duration_since(*t) >= FAILURE_WINDOW) {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
+        let keys = [(account_key(ip, username), MAX_PER_ACCOUNT), (ip.to_string(), MAX_PER_ADDRESS)];
+        let mut wait: Option<StdDuration> = None;
+        for (key, max) in &keys {
+            if let Some(times) = failures.get(key).filter(|t| t.len() >= *max) {
+                let oldest = times[times.len() - max];
+                let left = FAILURE_WINDOW.saturating_sub(now.duration_since(oldest));
+                wait = Some(wait.map_or(left, |w| w.max(left)));
+            }
+        }
+        if wait.is_none() {
+            for (key, _) in keys {
+                failures.entry(key).or_default().push_back(now);
             }
         }
         wait
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Throttle::failed(ip, username)
-    // Counts a failed sign-in. Keys with nothing recent are dropped, so the map
-    // stays as small as the recent failures.
-    // ─────────────────────────────────────────────────────────────────────────
-    pub fn failed(&self, ip: &str, username: &str) {
-        let mut failures = self.failures.lock().expect("throttle lock poisoned");
-        let now = Instant::now();
-        failures.retain(|_, times| times.back().is_some_and(|t| now.duration_since(*t) < FAILURE_WINDOW));
-        for key in [account_key(ip, username), ip.to_string()] {
-            failures.entry(key).or_default().push_back(now);
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Throttle::succeeded(ip, username)
-    // A correct password clears that account's failures from that address.
+    // The password was right: clears that account's failures from that
+    // address, and takes back the address's count for this attempt.
     // ─────────────────────────────────────────────────────────────────────────
     pub fn succeeded(&self, ip: &str, username: &str) {
-        self.failures
-            .lock()
-            .expect("throttle lock poisoned")
-            .remove(&account_key(ip, username));
+        let mut failures = self.failures.lock().expect("throttle lock poisoned");
+        failures.remove(&account_key(ip, username));
+        if let Some(times) = failures.get_mut(ip) {
+            times.pop_back();
+        }
     }
 }
 
@@ -611,19 +633,39 @@ mod tests {
     fn repeated_failures_block_the_account_then_the_address() {
         let t = Throttle::default();
         for _ in 0..MAX_PER_ACCOUNT {
-            assert!(t.blocked_for("198.51.100.7", "admin").is_none());
-            t.failed("198.51.100.7", "Admin");
+            assert!(t.attempt("198.51.100.7", "Admin").is_none());
         }
-        assert!(t.blocked_for("198.51.100.7", "admin").is_some(), "same account, any case");
-        assert!(t.blocked_for("198.51.100.8", "admin").is_none(), "another address isn't blocked");
+        assert!(t.attempt("198.51.100.7", "admin").is_some(), "same account, any case");
+        assert!(t.attempt("198.51.100.8", "admin").is_none(), "another address isn't blocked");
         // Spraying other usernames from the same address hits the address cap.
         for i in 0..(MAX_PER_ADDRESS - MAX_PER_ACCOUNT) {
-            t.failed("198.51.100.7", &format!("user{i}"));
+            assert!(t.attempt("198.51.100.7", &format!("user{i}")).is_none());
         }
-        assert!(t.blocked_for("198.51.100.7", "someone-new").is_some());
-        // A correct password clears only that account's count.
+        assert!(t.attempt("198.51.100.7", "someone-new").is_some());
+        // A right password takes its attempt back and clears that account.
         t.succeeded("198.51.100.8", "admin");
-        assert!(t.blocked_for("198.51.100.8", "admin").is_none());
+        for _ in 0..MAX_PER_ACCOUNT {
+            assert!(t.attempt("198.51.100.8", "admin").is_none());
+            t.succeeded("198.51.100.8", "admin");
+        }
+        assert!(t.attempt("198.51.100.8", "admin").is_none(), "successes never block");
+    }
+
+    // Simultaneous attempts are counted as they arrive, not after their
+    // passwords are checked, so no more than the limit get through.
+    #[test]
+    fn simultaneous_attempts_cannot_pass_the_limit() {
+        let t = std::sync::Arc::new(Throttle::default());
+        let let_through: usize = (0..30)
+            .map(|_| {
+                let t = t.clone();
+                std::thread::spawn(move || t.attempt("198.51.100.9", "admin").is_none() as usize)
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .sum();
+        assert_eq!(let_through, MAX_PER_ACCOUNT);
     }
 
     #[test]

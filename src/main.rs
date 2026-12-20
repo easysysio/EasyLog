@@ -263,11 +263,13 @@ async fn main() -> Result<()> {
     );
 
     let nav = registry.nav();
+    let reader = storage::ReadPool::new(&conn, storage::READERS)?;
     let state = Arc::new(AppState {
         config,
         registry,
         nav,
         db: Mutex::new(conn),
+        reader,
         sources: RwLock::new(source_map),
         tera,
         sessions,

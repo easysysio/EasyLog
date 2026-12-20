@@ -179,11 +179,9 @@ impl Filter {
             vals.push(Value::Text(tag.clone()));
         }
         if let Some(q) = &self.q {
-            let ors: Vec<String> = SEARCH_COLUMNS.iter().map(|c| format!("{c} ILIKE ?")).collect();
-            conds.push(format!("({})", ors.join(" OR ")));
-            for _ in SEARCH_COLUMNS {
-                vals.push(Value::Text(format!("%{q}%")));
-            }
+            let (cond, bound) = super::search_sql(&SEARCH_COLUMNS, q);
+            conds.push(cond);
+            vals.extend(bound.into_iter().map(Value::Text));
         }
         let dur = match self.range_key() {
             "1h" => Duration::hours(1),
@@ -289,6 +287,11 @@ pub async fn dashboard(
     State(state): State<Arc<AppState>>,
     Query(filter): Query<Filter>,
 ) -> Result<Response, AppError> {
+    super::blocking(move || render(state, filter)).await
+}
+
+// The page itself, on a blocking thread (see super::blocking).
+fn render(state: Arc<AppState>, filter: Filter) -> Result<Response, AppError> {
     let filter = filter.normalized();
     let range = filter.range_key().to_string();
     let (conds, vals) = filter.sql();
@@ -338,7 +341,7 @@ pub async fn dashboard(
         .into_response());
     }
 
-    let conn = state.db.lock().expect("db mutex poisoned");
+    let conn = state.reader.get();
 
     let total_rows: i64 = {
         let mut stmt = conn.prepare(&format!("SELECT count(*) FROM {TABLE}"))?;

@@ -1,10 +1,10 @@
 // =============================================================================
 // state.rs — shared application state
 //
-// Bundles the loaded config, the log-type registry, the DuckDB connection (under
-// a mutex), the in-memory source routing map (under an RwLock), and the Tera
-// template engine into a single `AppState`, shared as an Arc across the syslog
-// listeners and the Axum web server.
+// Bundles the loaded config, the log-type registry, the DuckDB writer connection
+// (under a mutex) and the pages' read connections, the in-memory source routing
+// map (under an RwLock), and the Tera template engine into a single `AppState`,
+// shared as an Arc across the syslog listeners and the Axum web server.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -19,14 +19,19 @@ use crate::auth;
 use crate::config::Config;
 use crate::logtype::{NavCategory, Registry};
 use crate::sources::{self, Source};
+use crate::storage;
 
-// Process-wide shared state. The DuckDB connection is guarded by a std Mutex;
-// the source map by an RwLock (read on every packet, written on UI edits).
-// Neither lock is ever held across an await point.
+// Process-wide shared state. The DuckDB writer connection is guarded by a std
+// Mutex; the source map by an RwLock (read on every packet, written on UI
+// edits). Neither lock is ever held across an await point, and slow database
+// work runs on blocking threads (see web::blocking).
 pub struct AppState {
     pub config: Config,
     pub registry: Registry,
+    /// The connection every write goes through.
     pub db: Mutex<Connection>,
+    /// The connections dashboards read through (see storage::ReadPool).
+    pub reader: storage::ReadPool,
     pub sources: RwLock<HashMap<String, Source>>,
     pub tera: Tera,
     /// Navigation model derived from the registry at startup: categories and the

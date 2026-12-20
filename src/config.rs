@@ -21,6 +21,10 @@ pub struct Config {
     /// Syslog port. Standard is 514 (requires privileges to bind <1024).
     #[serde(default = "default_syslog_port")]
     pub syslog_port: u16,
+    /// Address the web UI binds to. "127.0.0.1" keeps it to this machine, for
+    /// serving it only through a reverse proxy on the same host.
+    #[serde(default = "default_bind")]
+    pub web_bind: String,
     /// Port the Axum web/dashboard server listens on.
     #[serde(default = "default_web_port")]
     pub web_port: u16,
@@ -102,6 +106,7 @@ impl Default for Config {
         Config {
             syslog_bind: default_bind(),
             syslog_port: default_syslog_port(),
+            web_bind: default_bind(),
             web_port: default_web_port(),
             db_path: default_db_path(),
             duckdb_memory_limit: default_duckdb_memory_limit(),
