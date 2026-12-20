@@ -483,7 +483,7 @@ fn render(state: &Arc<AppState>, raw: Filter) -> Result<Response, AppError> {
         let mut ctx = tera::Context::new();
         ctx.insert("active", TABLE);
         ctx.insert("active_category", "system");
-        ctx.insert("nav", &state.nav);
+        super::chrome(&mut ctx, state);
         ctx.insert("type_label", "Linux");
         ctx.insert("base", BASE);
         ctx.insert("chips", &chips);
@@ -730,7 +730,7 @@ fn render(state: &Arc<AppState>, raw: Filter) -> Result<Response, AppError> {
     let mut ctx = tera::Context::new();
     ctx.insert("active", TABLE);
     ctx.insert("active_category", "system");
-    ctx.insert("nav", &state.nav);
+    super::chrome(&mut ctx, state);
     ctx.insert("type_label", "Linux");
     ctx.insert("base", BASE);
     ctx.insert("kpis", &kpis);

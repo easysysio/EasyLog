@@ -7,9 +7,12 @@ license = "MIT"
 
 [dependencies]
 axum = "0.8"
-axum-extra = { version = "0.10", features = ["cookie", "cookie-signed"] }
+axum-extra = { version = "0.10", features = ["cookie"] }
 bcrypt = "0.16"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync"] }
+rand = "0.8"
+sha2 = "0.10"
+time = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 socket2 = "0.6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

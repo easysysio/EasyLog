@@ -393,7 +393,7 @@ pub(crate) fn render(
         let mut ctx = tera::Context::new();
         ctx.insert("active", table);
         ctx.insert("active_category", spec.category);
-        ctx.insert("nav", &state.nav);
+        super::chrome(&mut ctx, state);
         ctx.insert("type_label", spec.label);
         ctx.insert("base", base);
         ctx.insert("chips", &chips);
@@ -589,7 +589,7 @@ pub(crate) fn render(
     let mut ctx = tera::Context::new();
     ctx.insert("active", spec.table);
     ctx.insert("active_category", spec.category);
-    ctx.insert("nav", &state.nav);
+    super::chrome(&mut ctx, state);
     ctx.insert("type_label", spec.label);
     ctx.insert("type_icon", spec.icon);
     ctx.insert("badge", spec.badge);

@@ -486,7 +486,7 @@ fn render(state: &Arc<AppState>, raw: Filter) -> Result<Response, AppError> {
         let mut ctx = tera::Context::new();
         ctx.insert("active", "unifi");
         ctx.insert("active_category", "firewall");
-        ctx.insert("nav", &state.nav);
+        super::chrome(&mut ctx, state);
         ctx.insert("type_label", "UniFi threats");
         ctx.insert("base", BASE);
         ctx.insert("chips", &chips);
@@ -737,7 +737,7 @@ fn render(state: &Arc<AppState>, raw: Filter) -> Result<Response, AppError> {
     let mut ctx = tera::Context::new();
     ctx.insert("active", "unifi");
     ctx.insert("active_category", "firewall");
-    ctx.insert("nav", &state.nav);
+    super::chrome(&mut ctx, state);
     ctx.insert("type_label", "UniFi Gateway");
     ctx.insert("tabs", &super::firewall::tabs(super::unifi::TABS, BASE));
     ctx.insert("base", BASE);

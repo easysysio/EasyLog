@@ -310,7 +310,7 @@ pub async fn dashboard(
         let mut ctx = tera::Context::new();
         ctx.insert("active", TABLE);
         ctx.insert("active_category", "general");
-        ctx.insert("nav", &state.nav);
+        super::chrome(&mut ctx, &state);
         ctx.insert("type_label", "General logs");
         ctx.insert("base", BASE);
         ctx.insert("chips", &chips);
@@ -420,7 +420,7 @@ pub async fn dashboard(
     let mut ctx = tera::Context::new();
     ctx.insert("active", TABLE);
     ctx.insert("active_category", "general");
-    ctx.insert("nav", &state.nav);
+    super::chrome(&mut ctx, &state);
     ctx.insert("type_label", "General logs");
     ctx.insert("base", BASE);
     ctx.insert("kpis", &kpis);

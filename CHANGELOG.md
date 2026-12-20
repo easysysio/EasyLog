@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Real sign-in sessions.** The session cookie used to be the signed
+  username with no expiry, so there was no way to end a session from the
+  server. A session is now a random token that EasyLog looks up. It ends
+  after 12 hours or at sign-out, and EasyLog stores only the token's hash. Sessions
+  survive a restart. **Upgrading signs everyone out once.**
+- **Forms are protected against cross-site requests.** Every form behind
+  sign-in, including sign-out, carries a per-session token, and a submission
+  without it is refused.
+- **Repeated failed sign-ins are slowed and then blocked.** Each failure
+  waits a second. Five failures for one account from one address, or twenty
+  from one address in all, block that address for up to 15 minutes. A sign-in
+  for a username that doesn't exist takes as long as a wrong password, so the
+  reply doesn't reveal which accounts exist. Blocked attempts go to the audit
+  log.
+- **New passwords must be 10–72 characters.** Existing passwords keep
+  working. bcrypt reads at most 72 bytes, so a longer password is refused
+  rather than silently cut short.
+
+### Fixed
+
+- **Signing in no longer pauses log ingestion.** The password check, which is
+  slow on purpose, used to run while holding the database lock.
+- **First-run setup can't create two admins** if the form is submitted twice
+  at once.
+
+### Changed
+
+- The menu bar shows who is signed in.
+
 ## [0.12.0] — 2026-12-18
 
 ### Added

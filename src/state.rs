@@ -12,10 +12,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 use axum::extract::FromRef;
-use axum_extra::extract::cookie::Key;
 use duckdb::Connection;
 use tera::Tera;
 
+use crate::auth;
 use crate::config::Config;
 use crate::logtype::{NavCategory, Registry};
 use crate::sources::{self, Source};
@@ -33,28 +33,22 @@ pub struct AppState {
     /// dashboards under them. The registry is fixed at compile time, so this is
     /// built once and handed to every page.
     pub nav: Vec<NavCategory>,
-    /// Signing key for session cookies (persisted; see auth.rs).
-    pub cookie_key: Key,
+    /// Live sign-in sessions (see auth.rs).
+    pub sessions: auth::SessionStore,
+    /// Recent failed sign-ins, for throttling (see auth.rs).
+    pub throttle: auth::Throttle,
     /// True until the admin account is created (first-run setup).
     pub needs_setup: AtomicBool,
 }
 
-// Router state: a local wrapper around the shared AppState. It exists so the
-// SignedCookieJar extractor can pull the cookie key via FromRef — the orphan
-// rule forbids implementing the foreign FromRef/Key pair against Arc<AppState>
-// directly, but a FromRef whose generic arg is our local WebState is allowed.
+// Router state: a local wrapper around the shared AppState, from which handlers
+// take the Arc<AppState> via FromRef.
 #[derive(Clone)]
 pub struct WebState(pub Arc<AppState>);
 
 impl FromRef<WebState> for Arc<AppState> {
     fn from_ref(s: &WebState) -> Self {
         s.0.clone()
-    }
-}
-
-impl FromRef<WebState> for Key {
-    fn from_ref(s: &WebState) -> Self {
-        s.0.cookie_key.clone()
     }
 }
 

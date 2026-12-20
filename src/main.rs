@@ -161,9 +161,9 @@ async fn main() -> Result<()> {
     sources::init_schema(&conn)?;
     let source_map: HashMap<String, sources::Source> = sources::load_map(&conn)?;
 
-    // Auth: schema, persisted cookie-signing key, and first-run setup flag.
+    // Auth: schema, the live sessions, and the first-run setup flag.
     auth::init_schema(&conn)?;
-    let cookie_key = auth::load_or_create_cookie_key(&conn)?;
+    let sessions = auth::SessionStore::load(&conn)?;
     let needs_setup = !auth::admin_exists(&conn)?;
 
     // Build the Tera engine from templates embedded in the binary.
@@ -187,7 +187,8 @@ async fn main() -> Result<()> {
         db: Mutex::new(conn),
         sources: RwLock::new(source_map),
         tera,
-        cookie_key,
+        sessions,
+        throttle: auth::Throttle::default(),
         needs_setup: AtomicBool::new(needs_setup),
     });
 

@@ -25,8 +25,8 @@
       <form method="post" action="/setup">
         <label class="form-label small text-secondary">Admin username</label>
         <input name="username" class="form-control mb-3" placeholder="admin" required autofocus autocomplete="username">
-        <label class="form-label small text-secondary">Password <span class="text-secondary">(min 8 chars)</span></label>
-        <input name="password" type="password" class="form-control mb-3" required autocomplete="new-password">
+        <label class="form-label small text-secondary">Password <span class="text-secondary">(at least 10 characters)</span></label>
+        <input name="password" type="password" class="form-control mb-3" required minlength="10" autocomplete="new-password">
         <label class="form-label small text-secondary">Confirm password</label>
         <input name="confirm" type="password" class="form-control mb-3" required autocomplete="new-password">
         <button class="btn btn-primary w-100" type="submit">Create admin &amp; sign in</button>

@@ -130,7 +130,10 @@
             </button>
           </li>
           <li class="nav-item ms-2 d-flex align-items-center">
+            {% if current_user %}<span class="text-secondary small me-2 d-none d-lg-inline"
+                  title="Signed in as {{ current_user }}"><i class="bi bi-person-circle me-1"></i>{{ current_user }}</span>{% endif %}
             <form method="post" action="/logout" class="d-inline">
+              {% if csrf %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endif %}
               <button class="btn btn-sm btn-outline-secondary" type="submit">
                 <i class="bi bi-box-arrow-right me-1"></i>Logout</button>
             </form>

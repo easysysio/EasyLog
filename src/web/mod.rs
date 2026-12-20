@@ -17,14 +17,15 @@ use std::net::SocketAddr;
 
 use axum::{
     Form, Json, Router,
+    body::Body,
     extract::{ConnectInfo, Path, Request, State},
     http::Uri,
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
+use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
@@ -51,6 +52,23 @@ mod traefik;
 mod unifi;
 mod unifi_threats;
 
+/// The session cookie: a random token, looked up in the session store.
+const COOKIE: &str = "easylog_session";
+/// The cookie sessions used before 1.0 (a signed username). It no longer signs
+/// anyone in, and is removed at the next sign-in.
+const LEGACY_COOKIE: &str = "session";
+/// The largest form body accepted behind sign-in. EasyLog's forms are a few
+/// fields; this only bounds what is read to check the CSRF token.
+const MAX_FORM_BYTES: usize = 64 * 1024;
+/// How long a failed sign-in waits before answering, to slow guessing.
+const FAILURE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+tokio::task_local! {
+    // The session of the request being handled, set by require_auth for every
+    // page behind sign-in. Read through chrome() and actor().
+    static CURRENT: auth::Session;
+}
+
 // Web assets compiled into the binary so the UI is served with no static/
 // directory on disk (single self-contained binary).
 const BOOTSTRAP_CSS: &[u8] = include_bytes!("../../static/bootstrap.min.css");
@@ -73,6 +91,7 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
         .route("/", get(home))
         .route("/sources", get(sources_page).post(add_source))
         .route("/sources/delete", post(delete_source))
+        .route("/logout", post(logout))
         .route("/web/apache", get(apache::dashboard))
         .route("/web/apache/recent", get(apache_recent))
         .route("/web/nginx", get(nginx::dashboard))
@@ -101,7 +120,6 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/login", get(login_page).post(login_submit))
         .route("/setup", get(setup_page).post(setup_submit))
-        .route("/logout", post(logout))
         .route("/health", get(health))
         .route("/favicon.ico", get(favicon))
         .route("/static/{*path}", get(static_asset))
@@ -332,44 +350,96 @@ pub(crate) fn timeline_series(range: &str) -> Vec<(i64, String)> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // require_auth — middleware guarding the protected routes
-// Redirects to /setup until the admin exists, then to /login unless a valid
-// signed session cookie is present.
+// Redirects to /setup until the first account exists, then to /login unless
+// the cookie names a live session. Every POST must carry that session's CSRF
+// token. The session is then available to the handler through CURRENT.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn require_auth(
     State(state): State<Arc<AppState>>,
-    jar: SignedCookieJar,
+    jar: CookieJar,
     req: Request,
     next: Next,
 ) -> Response {
     if state.needs_setup.load(Ordering::Relaxed) {
         return Redirect::to("/setup").into_response();
     }
-    if jar.get("session").is_some() {
-        next.run(req).await
+    let Some(session) = jar.get(COOKIE).and_then(|c| state.sessions.get(c.value())) else {
+        return Redirect::to("/login").into_response();
+    };
+    let req = if req.method() == Method::POST {
+        match csrf_checked(req, &session.csrf).await {
+            Ok(req) => req,
+            Err(refused) => return refused.into_response(),
+        }
     } else {
-        Redirect::to("/login").into_response()
+        req
+    };
+    CURRENT.scope(session, next.run(req)).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// csrf_checked(req, expected)
+// Reads a form body (up to MAX_FORM_BYTES), refuses it unless its `csrf` field
+// is the session's token, and hands back the request with the body restored
+// for the handler. Another site can make a browser submit a form here, but it
+// can't read the token to put in it.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn csrf_checked(req: Request, expected: &str) -> Result<Request, (StatusCode, &'static str)> {
+    let (parts, body) = req.into_parts();
+    let bytes = axum::body::to_bytes(body, MAX_FORM_BYTES)
+        .await
+        .map_err(|_| (StatusCode::PAYLOAD_TOO_LARGE, "Form too large."))?;
+    let sent = serde_urlencoded::from_bytes::<Vec<(String, String)>>(&bytes)
+        .ok()
+        .and_then(|fields| fields.into_iter().find(|(k, _)| k == "csrf").map(|(_, v)| v));
+    if !sent.is_some_and(|token| auth::same_secret(&token, expected)) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "This form has expired or didn't come from EasyLog. Go back, reload the page and try again.",
+        ));
+    }
+    Ok(Request::from_parts(parts, Body::from(bytes)))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// chrome(ctx, state)
+// What every signed-in page shares: the navigation, who is signed in, and the
+// CSRF token its forms send back.
+// ─────────────────────────────────────────────────────────────────────────────
+pub(crate) fn chrome(ctx: &mut tera::Context, state: &AppState) {
+    ctx.insert("nav", &state.nav);
+    if let Ok((user, csrf)) = CURRENT.try_with(|s| (s.username.clone(), s.csrf.clone())) {
+        ctx.insert("current_user", &user);
+        ctx.insert("csrf", &csrf);
     }
 }
 
-// The account behind a request, for the audit log: the signed session cookie's
-// username, or "-" when there is no session yet (sign-in, first-run setup).
-fn actor(jar: &SignedCookieJar, addr: SocketAddr) -> Actor {
-    let name = jar.get("session").map(|c| c.value().to_string()).unwrap_or_default();
+// The account behind a request, for the audit log: the signed-in user, or "-"
+// when there is no session yet (sign-in, first-run setup).
+fn actor(addr: SocketAddr) -> Actor {
+    let name = CURRENT.try_with(|s| s.username.clone()).unwrap_or_default();
     Actor::new(name, addr.ip().to_string())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// session_cookie(username, secure)
-// Builds the signed session cookie carrying the logged-in username (an empty
-// username builds the one logout removes). `secure` limits it to HTTPS.
+// session_cookie(token, secure)
+// Builds the session cookie carrying a session token (an empty token builds
+// the one sign-out removes). `secure` limits it to HTTPS. It expires with the
+// session, so the browser drops it too.
 // ─────────────────────────────────────────────────────────────────────────────
-fn session_cookie(username: String, secure: bool) -> Cookie<'static> {
-    Cookie::build(("session", username))
+fn session_cookie(token: String, secure: bool) -> Cookie<'static> {
+    Cookie::build((COOKIE, token))
         .http_only(true)
         .secure(secure)
         .same_site(SameSite::Lax)
         .path("/")
+        .max_age(time::Duration::hours(auth::SESSION_HOURS))
         .build()
+}
+
+// The pre-1.0 cookie, built to be removed.
+fn legacy_cookie() -> Cookie<'static> {
+    Cookie::build((LEGACY_COOKIE, "")).path("/").build()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -406,33 +476,57 @@ struct LoginForm {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /login — verify credentials; on success set the session cookie.
+// POST /login — check the password; on success start a session.
+// Throttled per address and account (auth::Throttle). The password is checked
+// with the database lock released, and a failure waits FAILURE_DELAY before
+// answering.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn login_submit(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    jar: SignedCookieJar,
+    jar: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> Result<Response, AppError> {
-    let ok = {
-        let conn = state.db.lock().expect("db mutex poisoned");
-        auth::verify_credentials(&conn, &form.username, &form.password)?
-    };
     let username = form.username.trim().to_string();
-    let who = Actor::new(username.clone(), addr.ip().to_string());
-    if ok {
-        audit::record("login.success", &who, "signed in");
-        let secure = is_https(state.config.secure_cookies, &headers);
-        let jar = jar.add(session_cookie(username, secure));
-        Ok((jar, Redirect::to("/")).into_response())
-    } else {
+    let ip = addr.ip().to_string();
+    let who = Actor::new(username.clone(), ip.clone());
+    let refuse = |msg: String| -> Result<Response, AppError> {
+        let mut ctx = tera::Context::new();
+        ctx.insert("error", &msg);
+        Ok(Html(state.tera.render("login.html", &ctx)?).into_response())
+    };
+
+    if let Some(wait) = state.throttle.blocked_for(&ip, &username) {
+        audit::record("login.blocked", &who, "too many failed sign-ins");
+        let minutes = wait.as_secs().div_ceil(60).max(1);
+        let plural = if minutes == 1 { "" } else { "s" };
+        return refuse(format!("Too many failed sign-ins. Try again in {minutes} minute{plural}."));
+    }
+
+    let hash = {
+        let conn = state.db.lock().expect("db mutex poisoned");
+        auth::password_hash(&conn, &username)?
+    };
+    let password = form.password;
+    let ok = tokio::task::spawn_blocking(move || auth::check_password(hash.as_deref(), &password)).await?;
+    if !ok {
+        state.throttle.failed(&ip, &username);
         // Failed attempts are the ones worth having a record of.
         audit::record("login.failure", &who, "invalid username or password");
-        let mut ctx = tera::Context::new();
-        ctx.insert("error", "Invalid username or password.");
-        Ok(Html(state.tera.render("login.html", &ctx)?).into_response())
+        tokio::time::sleep(FAILURE_DELAY).await;
+        return refuse("Invalid username or password.".to_string());
     }
+
+    state.throttle.succeeded(&ip, &username);
+    let (token, _) = {
+        let conn = state.db.lock().expect("db mutex poisoned");
+        state.sessions.create(&conn, &username)?
+    };
+    audit::record("login.success", &who, "signed in");
+    let secure = is_https(state.config.secure_cookies, &headers);
+    let jar = jar.remove(legacy_cookie()).add(session_cookie(token, secure));
+    Ok((jar, Redirect::to("/")).into_response())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -453,13 +547,14 @@ struct SetupForm {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /setup — create the admin, then log in. No-op once an admin exists.
+// POST /setup — create the first admin, then sign them in. No-op once an
+// account exists. The password is hashed with the database lock released.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn setup_submit(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    jar: SignedCookieJar,
+    jar: CookieJar,
     Form(form): Form<SetupForm>,
 ) -> Result<Response, AppError> {
     if !state.needs_setup.load(Ordering::Relaxed) {
@@ -470,40 +565,61 @@ async fn setup_submit(
         ctx.insert("error", msg);
         Ok(Html(state.tera.render("setup.html", &ctx)?).into_response())
     };
+    let username = form.username.trim().to_string();
+    if username.is_empty() {
+        return render_err("Username is required.");
+    }
     if form.password != form.confirm {
         return render_err("Passwords do not match.");
     }
-    let result = {
+    if let Err(e) = auth::check_new_password(&form.password) {
+        return render_err(&format!("{}.", capitalized(&e.to_string())));
+    }
+    let password = form.password;
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password)).await??;
+
+    let created = {
         let conn = state.db.lock().expect("db mutex poisoned");
-        auth::create_admin(&conn, &form.username, &form.password)
+        auth::create_first_admin(&conn, &username, &hash)
+            .and_then(|()| state.sessions.create(&conn, &username))
     };
-    match result {
-        Ok(()) => {
+    match created {
+        Ok((token, _)) => {
             state.needs_setup.store(false, Ordering::Relaxed);
-            let username = form.username.trim().to_string();
-            let who = Actor::new(username.clone(), addr.ip().to_string());
+            let who = Actor::new(username, addr.ip().to_string());
             audit::record("admin.create", &who, "first-run administrator created");
             let secure = is_https(state.config.secure_cookies, &headers);
-            let jar = jar.add(session_cookie(username, secure));
+            let jar = jar.remove(legacy_cookie()).add(session_cookie(token, secure));
             Ok((jar, Redirect::to("/")).into_response())
         }
-        Err(e) => render_err(&e.to_string()),
+        Err(e) => render_err(&format!("{}.", capitalized(&e.to_string()))),
     }
 }
 
+// An error message as a sentence: its first letter capitalised.
+fn capitalized(msg: &str) -> String {
+    let mut chars = msg.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /logout — clear the session cookie.
+// POST /logout — end this session and clear its cookie. Behind sign-in, so it
+// needs the CSRF token: another site can't sign a user out.
 // ─────────────────────────────────────────────────────────────────────────────
 async fn logout(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    jar: SignedCookieJar,
-) -> (SignedCookieJar, Redirect) {
-    audit::record("logout", &actor(&jar, addr), "signed out");
+    jar: CookieJar,
+) -> Result<Response, AppError> {
+    if let Some(cookie) = jar.get(COOKIE) {
+        let conn = state.db.lock().expect("db mutex poisoned");
+        state.sessions.end(&conn, cookie.value())?;
+    }
+    audit::record("logout", &actor(addr), "signed out");
     // Same attributes as the cookie being cleared, so the browser matches it.
     let secure = is_https(state.config.secure_cookies, &headers);
-    (jar.remove(session_cookie(String::new(), secure)), Redirect::to("/login"))
+    Ok((jar.remove(session_cookie(String::new(), secure)), Redirect::to("/login")).into_response())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -611,7 +727,7 @@ async fn home(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppErr
     let mut ctx = tera::Context::new();
     ctx.insert("active", "home");
     ctx.insert("active_category", "");
-    ctx.insert("nav", &state.nav);
+    chrome(&mut ctx, &state);
     ctx.insert("source_count", &state.sources.read().expect("sources lock poisoned").len());
     ctx.insert("log_types", &state.registry.names());
     ctx.insert("total_logs", &total);
@@ -727,7 +843,6 @@ struct AddForm {
 async fn add_source(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    jar: SignedCookieJar,
     Form(form): Form<AddForm>,
 ) -> Result<axum::response::Response, AppError> {
     if !state.registry.names().contains(&form.log_type.as_str()) {
@@ -744,7 +859,7 @@ async fn add_source(
             state.reload_sources()?;
             audit::record(
                 "source.add",
-                &actor(&jar, addr),
+                &actor(addr),
                 &format!("{} ({}) as {}", form.name, form.ip, form.log_type),
             );
             Ok(Redirect::to("/sources").into_response())
@@ -767,7 +882,6 @@ struct DeleteForm {
 async fn delete_source(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    jar: SignedCookieJar,
     Form(form): Form<DeleteForm>,
 ) -> Result<Redirect, AppError> {
     {
@@ -775,7 +889,7 @@ async fn delete_source(
         sources::remove(&conn, &form.ip)?;
     }
     state.reload_sources()?;
-    audit::record("source.remove", &actor(&jar, addr), &form.ip);
+    audit::record("source.remove", &actor(addr), &form.ip);
     Ok(Redirect::to("/sources"))
 }
 
@@ -793,7 +907,7 @@ fn render_sources(state: &Arc<AppState>, error: Option<String>) -> Result<Html<S
     let mut ctx = tera::Context::new();
     ctx.insert("active", "sources");
     ctx.insert("active_category", "");
-    ctx.insert("nav", &state.nav);
+    chrome(&mut ctx, state);
     ctx.insert("sources", &list);
     ctx.insert("log_types", &state.registry.names());
     if let Some(e) = error {
@@ -894,10 +1008,12 @@ mod tests {
         assert!(!is_https(false, &proxied("http")));
         assert!(!is_https(false, &proxied("http, https")));
 
-        let cookie = session_cookie("admin".into(), true);
+        let cookie = session_cookie("token".into(), true);
         assert_eq!(cookie.secure(), Some(true));
         assert_eq!(cookie.http_only(), Some(true));
-        assert_eq!(session_cookie("admin".into(), false).secure(), Some(false));
+        assert_eq!(session_cookie("token".into(), false).secure(), Some(false));
+        assert_eq!(cookie.name(), COOKIE);
+        assert_eq!(cookie.max_age(), Some(time::Duration::hours(auth::SESSION_HOURS)));
     }
 
     // The overview reads every registered table through one union, so a type
