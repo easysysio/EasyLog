@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     labels screen readers read
 - Small script tidy-ups in the page template, and the cookie that removes the
   pre-1.0 sign-in cookie is now Secure whenever the session cookie is.
+- The sign-in and setup pages no longer put the cursor in the username field
+  by themselves, which could confuse screen readers.
+- `tools/build-world-svg.py` (which builds the world map) now always reads
+  `countries-110m.json` from the repository root and writes
+  `assets/geo/world.svg`, instead of taking file paths on the command line.
 
 ## [1.0.1] — 2026-12-20
 

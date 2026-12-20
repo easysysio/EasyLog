@@ -10,9 +10,15 @@
 # This is a one-off asset build, NOT part of the Rust build: the generated SVG is
 # committed and compiled into the binary. Re-run it only to refresh the map.
 #
+# From the repository root:
+#
 #   curl -o countries-110m.json \
 #     https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json
-#   python3 tools/build-world-svg.py countries-110m.json assets/geo/world.svg
+#   python3 tools/build-world-svg.py
+#
+# It reads countries-110m.json from the repository root and writes
+# assets/geo/world.svg, wherever it is run from. Both paths are fixed rather than
+# taken from the command line.
 #
 # Projection is equirectangular (plate carrée), clipped to 84°N..58°S — which
 # drops Antarctica and the empty polar caps while keeping every populated
@@ -22,6 +28,15 @@
 
 import json
 import sys
+from pathlib import Path
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fixed input and output, relative to the repository root (this file's parent's
+# parent).
+# ─────────────────────────────────────────────────────────────────────────────
+REPO = Path(__file__).resolve().parent.parent
+SRC = REPO / "countries-110m.json"
+DEST = REPO / "assets" / "geo" / "world.svg"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Output geometry: 1000px wide, ~2.78px per degree of longitude.
@@ -184,13 +199,12 @@ def path_data(polygons, arcs):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit(f"usage: {sys.argv[0]} <countries-110m.json> <out.svg>")
-    # Both paths are the developer's own command-line arguments (this tool runs
-    # by hand, never on untrusted input), so they are used as given.
-    src, dest = sys.argv[1], sys.argv[2]
+    if len(sys.argv) != 1:
+        sys.exit(f"usage: {sys.argv[0]}  (reads {SRC.name} from the repository root)")
+    if not SRC.is_file():
+        sys.exit(f"{SRC} not found; download it first (see the top of this file)")
 
-    with open(src, encoding="utf-8") as f:
+    with open(SRC, encoding="utf-8") as f:
         topology = json.load(f)
     arcs = decode_arcs(topology)
     numeric_to_alpha2 = build_iso_table()
@@ -230,9 +244,9 @@ def main():
         f"<!-- Country boundaries: Natural Earth (public domain), 110m, via world-atlas. -->\n"
         f"{body}\n</svg>\n"
     )
-    with open(dest, "w", encoding="utf-8") as f:
+    with open(DEST, "w", encoding="utf-8") as f:
         f.write(svg)
-    print(f"{dest}: {len(paths)} countries, {len(svg) / 1024:.1f} KB")
+    print(f"{DEST.relative_to(REPO)}: {len(paths)} countries, {len(svg) / 1024:.1f} KB")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

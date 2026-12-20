@@ -24,7 +24,7 @@
       {% endif %}
       <form method="post" action="/setup">
         <label class="form-label small text-secondary" for="setup-username">Admin username</label>
-        <input id="setup-username" name="username" class="form-control mb-3" placeholder="admin" required autofocus autocomplete="username">
+        <input id="setup-username" name="username" class="form-control mb-3" placeholder="admin" required autocomplete="username">
         <label class="form-label small text-secondary" for="setup-password">Password <span class="text-secondary">(at least {{ min_password }} characters)</span></label>
         <input id="setup-password" name="password" type="password" class="form-control mb-3" required minlength="{{ min_password }}" autocomplete="new-password">
         <label class="form-label small text-secondary" for="setup-confirm">Confirm password</label>
