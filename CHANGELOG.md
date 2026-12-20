@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow uses `action-gh-release` 3.0.6, a maintenance release.
+
 ## [1.0.0] — 2026-12-20
 
 ### Added
