@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Usernames are 1–64 letters, digits and `. _ - @`, and can't differ from
     an existing one only in case.
   - Every change goes to the audit log with who made it.
+- **Docs:** a new *Users and sign-in* page covering roles, managing users,
+  sessions, wrong-password blocking and password recovery. The README,
+  installation, configuration and reference pages point to it.
 - **My account:** everyone can change their own password, given the current
   one. Their other sessions are signed out. The name in the menu bar opens it.
 - **Password recovery:** `sudo easylog --reset-password USERNAME`, run while

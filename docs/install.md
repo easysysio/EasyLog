@@ -59,6 +59,6 @@ package manager picks the right one.
 
 The package installs the binary to `/usr/bin/easylog`, a default config to `/etc/easylog/easylog.toml`, and a systemd unit; the database lives in `/var/lib/easylog`. The service runs as root (standard for a syslog collector binding port 514).
 
-Then open `http://<host>:3000/` — on first run you'll be prompted to **create the admin account**, after which the UI requires login.
+Then open `http://<host>:3000/` — on first run you'll be prompted to **create the admin account**, after which the UI requires login. Do this straight after installing; then add more people under **Users** (see [Users and sign-in](users.md)).
 
 Next: [register a source and forward its logs](sending-logs.md).

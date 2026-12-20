@@ -54,7 +54,7 @@ Incoming syslog messages are routed to a parser by the **sending host's IP**, wh
 *   **A dashboard per log type** — KPI cards, a requests timeline, status-code breakdowns, and top-N tables, with **click-to-filter drill-down** and a **time-range selector** (hour / 24h / week / month / year).
 *   **IP geolocation, fully offline** — every client IP is resolved to a country at ingest, driving a Countries KPI, a Top-countries panel, and a **shaded world map** you can click to filter. The country database is bundled in the binary; no lookups leave the machine.
 *   **Overview home page** — cross-type KPIs (total logs, logs/min, countries), a world map across all log types, and pie charts by source, type, and country.
-*   **Authentication** — admin account created on first run; the web UI is login-protected. Syslog ingestion stays open.
+*   **Users and roles** — Admin and Viewer accounts, the first admin created on first run; the web UI is behind sign-in, with expiring sessions, form protection and blocking of repeated wrong passwords. Syslog ingestion stays open. See [Users and sign-in](users.md).
 *   **Single self-contained binary** — templates and assets are compiled in; nothing to install alongside it. Light/dark theme, fully offline (no CDN).
 *   **First-class packaging** — `.deb` and `.rpm` for **x86_64 and arm64**, with a systemd unit.
 

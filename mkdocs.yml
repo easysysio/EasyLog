@@ -24,6 +24,7 @@ nav:
   - Documentation:
       - Installation: install.md
       - Configuration: configuration.md
+      - Users and sign-in: users.md
       - Sending logs: sending-logs.md
       - Dashboards: dashboards.md
       - Reference: reference.md

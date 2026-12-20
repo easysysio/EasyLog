@@ -1,6 +1,6 @@
 # Configuration
 
-EasyLog reads `/etc/easylog/easylog.toml` (override the path with the `EASYLOG_CONFIG` environment variable). It takes no command-line options beyond `easylog --version`, which prints the installed version, and `easylog --help`:
+EasyLog reads `/etc/easylog/easylog.toml` (override the path with the `EASYLOG_CONFIG` environment variable). Its only command-line options are `easylog --version`, which prints the installed version, `easylog --help`, and `easylog --reset-password USERNAME` for when nobody can sign in as an admin (see [Users and sign-in](users.md#if-nobody-can-sign-in-as-an-admin)):
 
 ```toml
 syslog_bind = "0.0.0.0"   # address the UDP + TCP listeners bind to
@@ -25,7 +25,7 @@ secure_cookies = false    # HTTPS-only session cookie (see "Serving EasyLog over
 Besides stdout (so `journalctl -u easylog` works as before), EasyLog writes two files under **`log_dir`**, created by the systemd unit:
 
 * **`easylog.log`** — operations: startup and configuration, which geolocation database is in use, retention prunes and compactions, and a per-minute ingest summary counting messages *received*, *stored*, *unparsed*, from an *unknown source*, dropped because the write queue was full, *too long* — TCP lines over 64 KiB, the most a UDP message can carry, which are dropped so one sender can't make EasyLog hold an unbounded line in memory — and *refused TCP connections*: EasyLog accepts syslog over TCP only from registered sources, at most 512 connections at once, and closes a connection that has sent nothing for 15 minutes. That summary is the quickest way to tell whether a device is really sending, and whether its lines are being understood.
-* **`audit.log`** — who did what: sign-ins and failed attempts, sign-outs, first-run administrator creation, and sources added or removed, each with the account and the client address.
+* **`audit.log`** — who did what: sign-ins, failed and blocked attempts, sign-outs, first-run administrator creation, users added, changed, disabled or deleted, password changes and resets, and sources added or removed, each with the account and the client address.
 
 Both roll daily and keep `log_keep_days` files (default 14), so there's nothing to configure in logrotate. If the directory can't be written — a source build running unprivileged, say — EasyLog logs a warning and continues on stdout instead of failing to start.
 

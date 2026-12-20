@@ -53,8 +53,11 @@ parsed events in an embedded **DuckDB** column store, and serves a live
 - 🧹 **Retention & compaction** — optionally delete events older than
   `retention_days` and reclaim the freed disk by rewriting the database at
   startup, so a long-running collector stays within bounds.
-- 🔒 **Authentication** — admin account created on first run; the web UI is
-  login-protected (bcrypt, signed-cookie sessions). Syslog ingestion stays open.
+- 🔒 **Users and roles** — **Admin** and **Viewer** accounts, the first admin
+  created on first run. Viewers see every dashboard; only admins manage sources
+  and users. Sessions expire after 12 hours, every form is protected against
+  cross-site requests, and repeated wrong passwords are blocked. Syslog
+  ingestion stays open.
 - 🪶 **Single self-contained binary** — the web templates and static assets
   (Bootstrap + icons) are compiled into the binary, so there's nothing to install
   alongside it and it runs from any directory. Fully offline, no CDN.
@@ -169,7 +172,8 @@ The package installs:
 The service runs as root (standard for a syslog collector binding port 514), with
 a private `StateDirectory` for the database and `NoNewPrivileges` set. Then open
 `http://<host>:3000/` — on first run you'll be prompted to **create the admin
-account**, after which the UI requires login.
+account**, after which the UI requires login. Do it straight after installing;
+add more people under **Users** (see [Users and roles](#users-and-roles)).
 
 ### From source
 
@@ -189,7 +193,8 @@ can copy `target/release/easylog` anywhere and run it without any other files.
 
 EasyLog reads `config/easylog.toml` by default (override the path with the
 `EASYLOG_CONFIG` environment variable). The only command-line options are
-`--version` and `--help`:
+`--version`, `--help` and `--reset-password USERNAME` (see
+[Users and roles](#users-and-roles)):
 
 ```toml
 syslog_bind = "0.0.0.0"   # address the UDP+TCP listeners bind to
@@ -217,7 +222,7 @@ files under `log_dir`:
 | File | Contents |
 |------|----------|
 | `easylog.log` | Startup and config, geolocation database in use, retention prunes and compactions, and a per-minute ingest summary: received, stored, unparsed, unknown source, queue-full drops, too long (TCP lines over 64 KiB, dropped), refused TCP connections (not a source, or over 512 open) |
-| `audit.log` | Actions through the UI — sign-ins and failed attempts, sign-outs, first-run admin creation, sources added and removed — each with the account and client address |
+| `audit.log` | Actions through the UI — sign-ins, failed and blocked attempts, sign-outs, first-run admin creation, users added, changed, disabled or deleted, password changes and resets, sources added and removed — each with the account and client address |
 
 Both roll daily and keep `log_keep_days` files, so logrotate isn't needed. The
 systemd unit creates `/var/log/easylog` itself (`LogsDirectory`). If the
@@ -293,6 +298,30 @@ category (Web, and Firewalls / 3rd parties as those types arrive), the second
 lists that category's dashboards. Both rows are built from the log-type
 registry, so adding a type adds its entry automatically.
 
+### Users and roles
+
+Every account is an **Admin** or a **Viewer**. Viewers see every dashboard,
+search, raw lines and downloads; admins also manage sources and, on the
+**Users** page, accounts: add, change a role, set a new password, disable or
+delete. There's always at least one enabled admin, and nobody can demote,
+disable or delete themselves. Everyone changes their own password under **My
+account** (click your name in the menu bar).
+
+Sign-ins last 12 hours. Five wrong passwords for one account from one address,
+or twenty from one address, block it for up to 15 minutes.
+
+If nobody can sign in as an admin, reset one from the server's shell, with
+EasyLog stopped (only one program can open its database at a time):
+
+```sh
+sudo systemctl stop easylog
+sudo easylog --reset-password admin   # prints a new random password
+sudo systemctl start easylog
+```
+
+Upgrading from 0.x makes the existing account an Admin, with its password; everyone
+signs in once more. More in the docs: [Users and sign-in](https://easylog.easysys.io/users/).
+
 ### Endpoints
 
 | Route | Description |
@@ -310,7 +339,9 @@ registry, so adding a type adds its entry automatically.
 | `GET /waf/easywaf` | EasyWAF dashboard |
 | `GET /system/linux` | Linux dashboard |
 | `GET /system/windows` | Windows dashboard |
-| `GET /sources` | Manage log sources |
+| `GET /sources` | Manage log sources (admins) |
+| `GET /users` | Manage users (admins) |
+| `GET /account` | My account: change your own password |
 | `GET /health` | Liveness probe (`ok`) |
 | `GET /web/apache/recent` | Recent parsed Apache rows (JSON) |
 
