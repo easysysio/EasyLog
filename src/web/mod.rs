@@ -638,7 +638,9 @@ async fn setup_page(State(state): State<Arc<AppState>>) -> Result<Response, AppE
     if !state.needs_setup.load(Ordering::Relaxed) {
         return Ok(Redirect::to("/login").into_response());
     }
-    Ok(Html(state.tera.render("setup.html", &tera::Context::new())?).into_response())
+    let mut ctx = tera::Context::new();
+    ctx.insert("min_password", &auth::MIN_PASSWORD);
+    Ok(Html(state.tera.render("setup.html", &ctx)?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -665,6 +667,7 @@ async fn setup_submit(
     let render_err = |msg: &str| -> Result<Response, AppError> {
         let mut ctx = tera::Context::new();
         ctx.insert("error", msg);
+        ctx.insert("min_password", &auth::MIN_PASSWORD);
         Ok(Html(state.tera.render("setup.html", &ctx)?).into_response())
     };
     let username = form.username.trim().to_string();

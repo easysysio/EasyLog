@@ -51,7 +51,7 @@ Everyone can change their own password under **My account**: click your name in
 the menu bar. You need your current password. Your other sign-ins, on other
 browsers or devices, are signed out; this one stays signed in.
 
-Passwords are 10 to 72 characters. EasyLog stores only a bcrypt hash of each
+Passwords are 8 to 72 characters. EasyLog stores only a bcrypt hash of each
 one.
 
 ## Sessions

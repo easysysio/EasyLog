@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a username that doesn't exist takes as long as a wrong password, so the
   reply doesn't reveal which accounts exist. Blocked attempts go to the audit
   log.
-- **New passwords must be 10–72 characters.** Existing passwords keep
+- **New passwords must be 8–72 characters.** Existing passwords keep
   working. bcrypt reads at most 72 bytes, so a longer password is refused
   rather than silently cut short.
 

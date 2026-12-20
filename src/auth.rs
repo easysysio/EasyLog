@@ -71,7 +71,7 @@ impl Role {
 }
 
 /// The shortest password a new or changed password may be.
-pub const MIN_PASSWORD: usize = 10;
+pub const MIN_PASSWORD: usize = 8;
 /// bcrypt only reads a password's first 72 bytes, so a longer one would be a
 /// promise it can't keep.
 pub const MAX_PASSWORD_BYTES: usize = 72;
@@ -574,6 +574,8 @@ mod tests {
         assert!(!check_password(Some(&hash), "wrong horse"));
         assert!(!check_password(None, "correct horse"));
         assert!(check_new_password("short").is_err());
+        assert!(check_new_password("seven77").is_err());
+        assert!(check_new_password("eight888").is_ok());
         assert!(check_new_password(&"x".repeat(73)).is_err());
         assert!(check_new_password("long enough").is_ok());
     }
