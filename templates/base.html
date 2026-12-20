@@ -119,24 +119,31 @@
             </button>
           </li>
           {% endfor %}
-          {# Sources and Users are admin-only; the server refuses them to viewers
-             too, this only keeps the menu honest. #}
-          {% if is_admin %}
-          <li class="nav-item">
-            <a class="nav-link {% if active == 'sources' %}active{% endif %}" href="/sources">
-              <i class="bi bi-hdd-network me-1"></i>Sources</a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link {% if active == 'users' %}active{% endif %}" href="/users">
-              <i class="bi bi-people me-1"></i>Users</a>
-          </li>
-          {% endif %}
           <li class="nav-item ms-md-2 d-flex align-items-center">
             <button id="theme-toggle" class="btn btn-sm btn-outline-secondary" type="button"
                     title="Toggle light/dark" aria-label="Toggle theme">
               <i class="bi bi-moon-stars"></i>
             </button>
           </li>
+          {# Administration (Sources, Users) sits apart from the dashboards, behind
+             the gear. Admin-only: the server refuses these pages to viewers too,
+             this only keeps the menu honest. #}
+          {% if is_admin %}
+          <li class="nav-item dropdown ms-md-2 mt-2 mt-md-0 d-flex align-items-center">
+            <button class="btn btn-sm {% if active == 'sources' or active == 'users' %}btn-secondary{% else %}btn-outline-secondary{% endif %} dropdown-toggle"
+                    type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                    title="Administration" aria-label="Administration">
+              <i class="bi bi-gear"></i>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><h6 class="dropdown-header">Administration</h6></li>
+              <li><a class="dropdown-item {% if active == 'sources' %}active{% endif %}" href="/sources">
+                <i class="bi bi-hdd-network me-2"></i>Sources</a></li>
+              <li><a class="dropdown-item {% if active == 'users' %}active{% endif %}" href="/users">
+                <i class="bi bi-people me-2"></i>Users</a></li>
+            </ul>
+          </li>
+          {% endif %}
           <li class="nav-item ms-2 d-flex align-items-center">
             {% if current_user %}<a class="nav-link small me-2 py-0 {% if active == 'account' %}active{% endif %}"
                   href="/account" title="My account: signed in as {{ current_user }}"><i class="bi bi-person-circle me-1"></i><span class="d-none d-lg-inline">{{ current_user }}</span></a>{% endif %}

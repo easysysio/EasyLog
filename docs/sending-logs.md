@@ -4,7 +4,7 @@ There are two steps: tell EasyLog which host sends which log type, then forward 
 
 ## 1. Register the source
 
-In the web UI, open **Sources** (`/sources`) and add the sending host's **IP address** with its **log type**, any of the types listed under [Supported log types](reference.md#supported-log-types). EasyLog routes incoming syslog by source IP — traffic from unregistered hosts is dropped.
+In the web UI, open **Sources** from the gear menu at the top right (`/sources`) and add the sending host's **IP address** with its **log type**, any of the types listed under [Supported log types](reference.md#supported-log-types). EasyLog routes incoming syslog by source IP — traffic from unregistered hosts is dropped.
 
 ## 2. Forward the logs
 

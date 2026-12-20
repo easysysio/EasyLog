@@ -173,7 +173,7 @@ The service runs as root (standard for a syslog collector binding port 514), wit
 a private `StateDirectory` for the database and `NoNewPrivileges` set. Then open
 `http://<host>:3000/` — on first run you'll be prompted to **create the admin
 account**, after which the UI requires login. Do it straight after installing;
-add more people under **Users** (see [Users and roles](#users-and-roles)).
+add more people under **Users**, in the gear menu (see [Users and roles](#users-and-roles)).
 
 ### From source
 

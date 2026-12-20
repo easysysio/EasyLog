@@ -96,6 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **New `web_bind` setting:** set it to `127.0.0.1` to keep the web UI to the
   machine itself, behind a reverse proxy. The default is unchanged.
+- **Sources and Users moved to a gear menu** at the right of the menu bar, so
+  administration sits apart from the dashboards. Only admins see it.
 - The menu bar shows who is signed in.
 - **Upgrading:** the existing account becomes an Admin and keeps its password.
 

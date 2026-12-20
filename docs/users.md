@@ -20,12 +20,13 @@ Every account is an **Admin** or a **Viewer**.
 | Add and remove sources | | ✓ |
 | Manage users | | ✓ |
 
-Viewers don't see **Sources** or **Users** in the menu, and EasyLog refuses
-those pages and their forms to them, however they're reached.
+Admins reach **Sources** and **Users** from the gear menu at the right of the
+menu bar, apart from the dashboards. Viewers don't have the gear, and EasyLog
+refuses those pages and their forms to them, however they're reached.
 
 ## Managing users
 
-Admins manage accounts on the **Users** page.
+Admins manage accounts on the **Users** page (gear menu → Users).
 
 *   **Add a user:** a username, a role and a starting password. Usernames are
     up to 64 letters, digits and `. _ - @`, and can't differ from an existing
