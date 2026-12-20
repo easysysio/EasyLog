@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-20
+
+The first published 1.0 release. It contains everything in 1.0.0 (users and
+roles, plus the security, performance and bug fixes), which was tagged but
+never published, and these two changes. The full list of 1.0 changes is in
+[CHANGELOG.md](https://github.com/easysysio/EasyLog/blob/main/CHANGELOG.md).
+
 ### Fixed
 
 - **The 1.0.0 release build failed on its tests, so 1.0.0 was never
