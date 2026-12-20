@@ -170,7 +170,7 @@
 <div class="row g-4">
   <div class="col-lg-6"><div class="card h-100"><div class="card-body">
     <h6 class="section-title mb-3"><i class="bi bi-link-45deg me-1"></i>Top URLs <span class="text-secondary">(click to filter)</span></h6>
-    <table class="table table-sm table-hover align-middle mb-0"><tbody>
+    <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Top URLs</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead><tbody>
       {% for r in top_urls %}
       <tr>
         <td class="font-monospace small truncate w-50"><a href="{{ r.href }}" class="text-decoration-none" title="Filter to {{ r.label }}">{{ r.label }}</a></td>
@@ -182,7 +182,7 @@
   </div></div></div>
   <div class="col-lg-6"><div class="card h-100"><div class="card-body">
     <h6 class="section-title mb-3"><i class="bi bi-pc-display me-1"></i>Top client IPs <span class="text-secondary">(click to filter)</span></h6>
-    <table class="table table-sm table-hover align-middle mb-0"><tbody>
+    <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Top client IPs</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead><tbody>
       {% for r in top_ips %}
       <tr>
         <td class="font-monospace small truncate w-50"><a href="{{ r.href }}" class="text-decoration-none" title="Filter to {{ r.label }}">{{ r.label }}</a></td>
@@ -195,7 +195,7 @@
   {% for p in extra_panels %}
   <div class="col-lg-6"><div class="card h-100"><div class="card-body">
     <h6 class="section-title mb-3"><i class="bi {{ p.icon }} me-1"></i>{{ p.title }} <span class="text-secondary">(click to filter)</span></h6>
-    <table class="table table-sm table-hover align-middle mb-0"><tbody>
+    <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">{{ p.title }}</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead><tbody>
       {% for r in p.bars %}
       <tr>
         <td class="font-monospace small truncate w-50"><a href="{{ r.href }}" class="text-decoration-none" title="Filter to {{ r.label }}">{{ r.label }}</a></td>
@@ -208,7 +208,7 @@
   {% endfor %}
   <div class="col-lg-6"><div class="card h-100"><div class="card-body">
     <h6 class="section-title mb-3"><i class="bi bi-globe2 me-1"></i>Top countries <span class="text-secondary">(click to filter)</span></h6>
-    <table class="table table-sm table-hover align-middle mb-0"><tbody>
+    <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Top countries</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead><tbody>
       {% for r in top_countries %}
       <tr>
         <td class="small truncate w-50"><a href="{{ r.href }}" class="text-decoration-none" title="Filter to {{ r.label }}">{{ r.label }}</a></td>

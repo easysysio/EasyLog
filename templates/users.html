@@ -128,12 +128,12 @@
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ u.username }}">
               <div class="col-md-4">
-                <label class="form-label small text-secondary">New password for {{ u.username }}</label>
-                <input name="password" type="password" class="form-control form-control-sm" required minlength="{{ min_password }}" autocomplete="new-password">
+                <label class="form-label small text-secondary" for="reset-password-{{ loop.index }}">New password for {{ u.username }}</label>
+                <input id="reset-password-{{ loop.index }}" name="password" type="password" class="form-control form-control-sm" required minlength="{{ min_password }}" autocomplete="new-password">
               </div>
               <div class="col-md-4">
-                <label class="form-label small text-secondary">Confirm</label>
-                <input name="confirm" type="password" class="form-control form-control-sm" required minlength="{{ min_password }}" autocomplete="new-password">
+                <label class="form-label small text-secondary" for="reset-confirm-{{ loop.index }}">Confirm</label>
+                <input id="reset-confirm-{{ loop.index }}" name="confirm" type="password" class="form-control form-control-sm" required minlength="{{ min_password }}" autocomplete="new-password">
               </div>
               <div class="col-md-4 d-grid">
                 <button class="btn btn-sm btn-primary" type="submit">Set password &amp; sign them out</button>

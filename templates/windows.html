@@ -231,7 +231,7 @@
         {% if top_attackers | length == 0 %}
           <div class="text-secondary small py-2">No failed logons from the network in this range.</div>
         {% else %}
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Attacking IPs</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_attackers %}
             <tr>
@@ -260,7 +260,7 @@
         {% if top_usernames | length == 0 %}
           <div class="text-secondary small py-2">No failed logons in this range.</div>
         {% else %}
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Accounts tried</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_usernames %}
             <tr>
@@ -288,7 +288,7 @@
         {% if top_reasons | length == 0 %}
           <div class="text-secondary small py-2">No failed logons in this range.</div>
         {% else %}
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Why they failed</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_reasons %}
             <tr>
@@ -316,7 +316,7 @@
         {% if top_countries | length == 0 %}
           <div class="text-secondary small py-2">No failed logons from the network in this range.</div>
         {% else %}
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Attack countries</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_countries %}
             <tr>
@@ -432,7 +432,7 @@
     <div class="card h-100">
       <div class="card-body">
         <h6 class="section-title mb-3"><i class="bi bi-pc-display me-1"></i>Computers <span class="text-secondary">(click to filter)</span></h6>
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Computers</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_hosts %}
             <tr>
@@ -456,7 +456,7 @@
     <div class="card h-100">
       <div class="card-body">
         <h6 class="section-title mb-3"><i class="bi bi-journal-text me-1"></i>Channels <span class="text-secondary">(click to filter)</span></h6>
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Channels</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_channels %}
             <tr>
@@ -480,7 +480,7 @@
     <div class="card h-100">
       <div class="card-body">
         <h6 class="section-title mb-3"><i class="bi bi-hash me-1"></i>Event IDs <span class="text-secondary">(click to filter)</span></h6>
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0"><thead class="visually-hidden"><tr><th scope="col">Event IDs</th><th scope="col">Share</th><th scope="col">Count</th></tr></thead>
           <tbody>
             {% for r in top_ids %}
             <tr>

@@ -17,16 +17,16 @@
     <form method="post" action="/sources" class="row g-2 align-items-end">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="col-md-4">
-        <label class="form-label small text-secondary">Name</label>
-        <input name="name" class="form-control" placeholder="e.g. web-01" required>
+        <label class="form-label small text-secondary" for="source-name">Name</label>
+        <input id="source-name" name="name" class="form-control" placeholder="e.g. web-01" required>
       </div>
       <div class="col-md-3">
-        <label class="form-label small text-secondary">IP address</label>
-        <input name="ip" class="form-control" placeholder="e.g. 203.0.113.7" required>
+        <label class="form-label small text-secondary" for="source-ip">IP address</label>
+        <input id="source-ip" name="ip" class="form-control" placeholder="e.g. 203.0.113.7" required>
       </div>
       <div class="col-md-3">
-        <label class="form-label small text-secondary">Log type</label>
-        <select name="log_type" class="form-select">
+        <label class="form-label small text-secondary" for="source-type">Log type</label>
+        <select id="source-type" name="log_type" class="form-select">
           {# Grouped by category so the list stays navigable as formats are added. #}
           {% for c in nav %}<optgroup label="{{ c.label }}">
             {% for t in c.types %}<option value="{{ t.slug }}">{{ t.label }}</option>{% endfor %}

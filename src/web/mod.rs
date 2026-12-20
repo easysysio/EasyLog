@@ -532,9 +532,9 @@ fn session_cookie(token: String, secure: bool) -> Cookie<'static> {
         .build()
 }
 
-// The pre-1.0 cookie, built to be removed.
-fn legacy_cookie() -> Cookie<'static> {
-    Cookie::build((LEGACY_COOKIE, "")).path("/").build()
+// The pre-1.0 cookie, built to be removed. Secure like the session cookie.
+fn legacy_cookie(secure: bool) -> Cookie<'static> {
+    Cookie::build((LEGACY_COOKIE, "")).path("/").secure(secure).build()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -627,7 +627,7 @@ async fn login_submit(
     };
     audit::record("login.success", &who, "signed in");
     let secure = is_https(state.config.secure_cookies, &headers);
-    let jar = jar.remove(legacy_cookie()).add(session_cookie(token, secure));
+    let jar = jar.remove(legacy_cookie(secure)).add(session_cookie(token, secure));
     Ok((jar, Redirect::to("/")).into_response())
 }
 
@@ -694,7 +694,7 @@ async fn setup_submit(
             let who = Actor::new(username, addr.ip().to_string());
             audit::record("admin.create", &who, "first-run administrator created");
             let secure = is_https(state.config.secure_cookies, &headers);
-            let jar = jar.remove(legacy_cookie()).add(session_cookie(token, secure));
+            let jar = jar.remove(legacy_cookie(secure)).add(session_cookie(token, secure));
             Ok((jar, Redirect::to("/")).into_response())
         }
         Err(e) => render_err(&format!("{}.", capitalized(&e.to_string()))),

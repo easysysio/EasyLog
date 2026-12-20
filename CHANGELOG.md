@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Screen readers can follow the pages better** (SonarCloud findings):
+  - every "top N" panel has a header row, read aloud but not shown
+  - every form field is linked to its label, and the sign-in fields have
+    labels screen readers read
+- Small script tidy-ups in the page template, and the cookie that removes the
+  pre-1.0 sign-in cookie is now Secure whenever the session cookie is.
+
 ## [1.0.1] — 2026-12-20
 
 The first published 1.0 release. It contains everything in 1.0.0 (users and
