@@ -41,7 +41,7 @@
   <div class="card">
     <div class="card-body text-secondary text-center py-5">
       <i class="bi bi-inbox fs-2 d-block mb-2"></i>
-      No Windows events yet. Add a {{ type_label }} <a href="/sources">source</a> and forward
+      No Windows events yet. Add a {{ type_label }} {% if is_admin %}<a href="/sources">source</a>{% else %}source (ask an admin){% endif %} and forward
       the machine's event log to EasyLog with NXLog or Snare — every event is kept, and
       logons, lockouts, account changes and cleared logs are picked out here.
     </div>

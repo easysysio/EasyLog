@@ -1,0 +1,150 @@
+{# users.html — the Users page (admins only): every account, add one, change
+   a role, reset a password, disable or delete. Every form carries the CSRF
+   token. The rules (last admin, not yourself) are enforced by the server; the
+   page only hides the buttons that would be refused. #}
+{% extends "base.html" %}
+{% block title %}Users — EasyLog{% endblock %}
+{% block content %}
+<div class="d-flex align-items-center justify-content-between mb-3">
+  <h1 class="h3 mb-0"><i class="bi bi-people me-2"></i>Users</h1>
+</div>
+
+{% if error %}
+<div class="alert alert-danger d-flex align-items-center" role="alert">
+  <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ error }}
+</div>
+{% endif %}
+{% if notice %}
+<div class="alert alert-success d-flex align-items-center" role="status">
+  <i class="bi bi-check-circle-fill me-2"></i>{{ notice }}
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-body">
+    <h2 class="h6 mb-3">Add a user</h2>
+    <form method="post" action="/users/add" class="row g-2 align-items-end" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="col-md-3">
+        <label class="form-label small text-secondary" for="add-username">Username</label>
+        <input id="add-username" name="username" class="form-control" required maxlength="64"
+               pattern="[A-Za-z0-9._@\-]+" title="Letters, digits and . _ - @" autocomplete="off">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small text-secondary" for="add-role">Role</label>
+        <select id="add-role" name="role" class="form-select">
+          <option value="viewer" selected>Viewer</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-secondary" for="add-password">Password <span class="text-secondary">(at least {{ min_password }} characters)</span></label>
+        <input id="add-password" name="password" type="password" class="form-control" required minlength="{{ min_password }}" autocomplete="new-password">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small text-secondary" for="add-confirm">Confirm</label>
+        <input id="add-confirm" name="confirm" type="password" class="form-control" required minlength="{{ min_password }}" autocomplete="new-password">
+      </div>
+      <div class="col-md-2 d-grid">
+        <button class="btn btn-primary" type="submit"><i class="bi bi-person-plus me-1"></i>Add</button>
+      </div>
+    </form>
+    <p class="small text-secondary mb-0 mt-2">
+      <strong>Viewers</strong> see every dashboard, search and log line.
+      <strong>Admins</strong> can also manage sources and users.
+    </p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body p-0">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr class="text-secondary small text-uppercase">
+          <th class="ps-3">Username</th><th>Role</th><th>Created (UTC)</th><th class="text-end pe-3"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr{% if u.disabled %} class="text-secondary"{% endif %}>
+          <td class="ps-3 fw-semibold">
+            {{ u.username }}
+            {% if u.username == me %}<span class="badge text-bg-secondary ms-1">you</span>{% endif %}
+            {% if u.disabled %}<span class="badge text-bg-warning ms-1">disabled</span>{% endif %}
+          </td>
+          <td>
+            {% if u.username == me %}
+              <span class="badge text-bg-primary">{{ u.role_label }}</span>
+            {% else %}
+            <form method="post" action="/users/role" class="d-flex gap-1 align-items-center">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="username" value="{{ u.username }}">
+              <select name="role" class="form-select form-select-sm w-auto" aria-label="Role of {{ u.username }}">
+                <option value="viewer" {% if u.role == "viewer" %}selected{% endif %}>Viewer</option>
+                <option value="admin" {% if u.role == "admin" %}selected{% endif %}>Admin</option>
+              </select>
+              <button class="btn btn-sm btn-outline-secondary" type="submit">Save</button>
+            </form>
+            {% endif %}
+          </td>
+          <td class="small text-secondary">{{ u.created_at }}</td>
+          <td class="text-end pe-3 text-nowrap">
+            {% if u.username == me %}
+              <a class="btn btn-sm btn-outline-secondary" href="/account"><i class="bi bi-key me-1"></i>My account</a>
+            {% else %}
+              <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse"
+                      data-bs-target="#reset-{{ loop.index }}" aria-expanded="false"
+                      title="Set a new password"><i class="bi bi-key"></i></button>
+              {% if u.disabled %}
+              <form method="post" action="/users/enable" class="d-inline">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="username" value="{{ u.username }}">
+                <button class="btn btn-sm btn-outline-success" type="submit" title="Enable">
+                  <i class="bi bi-person-check"></i></button>
+              </form>
+              {% else %}
+              <form method="post" action="/users/disable" class="d-inline"
+                    onsubmit="return confirm('Disable {{ u.username }}? They will be signed out.');">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="username" value="{{ u.username }}">
+                <button class="btn btn-sm btn-outline-warning" type="submit" title="Disable">
+                  <i class="bi bi-person-slash"></i></button>
+              </form>
+              {% endif %}
+              <form method="post" action="/users/delete" class="d-inline"
+                    onsubmit="return confirm('Delete {{ u.username }}? This cannot be undone.');">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="username" value="{{ u.username }}">
+                <button class="btn btn-sm btn-outline-danger" type="submit" title="Delete">
+                  <i class="bi bi-trash"></i></button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% if u.username != me %}
+        <tr class="collapse" id="reset-{{ loop.index }}">
+          <td colspan="4" class="ps-3 pe-3">
+            <form method="post" action="/users/password" class="row g-2 align-items-end" autocomplete="off">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="username" value="{{ u.username }}">
+              <div class="col-md-4">
+                <label class="form-label small text-secondary">New password for {{ u.username }}</label>
+                <input name="password" type="password" class="form-control form-control-sm" required minlength="{{ min_password }}" autocomplete="new-password">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small text-secondary">Confirm</label>
+                <input name="confirm" type="password" class="form-control form-control-sm" required minlength="{{ min_password }}" autocomplete="new-password">
+              </div>
+              <div class="col-md-4 d-grid">
+                <button class="btn btn-sm btn-primary" type="submit">Set password &amp; sign them out</button>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

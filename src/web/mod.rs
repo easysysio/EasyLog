@@ -51,6 +51,7 @@ mod rawview;
 mod traefik;
 mod unifi;
 mod unifi_threats;
+mod users;
 
 /// The session cookie: a random token, looked up in the session store.
 const COOKIE: &str = "easylog_session";
@@ -87,10 +88,24 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
     // Routes that require an authenticated session. Dashboards live under their
     // navigation category (/web/apache, later /firewall/…); the old flat paths
     // redirect so existing bookmarks and shared filter links keep working.
-    let protected = Router::new()
-        .route("/", get(home))
+    // Admin-only pages: sources and accounts. require_admin runs inside
+    // require_auth, which wraps everything below.
+    let admin = Router::new()
         .route("/sources", get(sources_page).post(add_source))
         .route("/sources/delete", post(delete_source))
+        .route("/users", get(users::page))
+        .route("/users/add", post(users::add))
+        .route("/users/role", post(users::set_role))
+        .route("/users/password", post(users::reset_password))
+        .route("/users/disable", post(users::disable))
+        .route("/users/enable", post(users::enable))
+        .route("/users/delete", post(users::delete))
+        .route_layer(middleware::from_fn(require_admin));
+
+    let protected = Router::new()
+        .route("/", get(home))
+        .route("/account", get(users::account_page))
+        .route("/account/password", post(users::change_own_password))
         .route("/logout", post(logout))
         .route("/web/apache", get(apache::dashboard))
         .route("/web/apache/recent", get(apache_recent))
@@ -110,6 +125,7 @@ pub async fn serve(state: Arc<AppState>) -> anyhow::Result<()> {
         .route("/apache/recent", get(|uri: Uri| moved(uri, "/web/apache/recent")))
         .route("/nginx", get(|uri: Uri| moved(uri, "/web/nginx")))
         .route("/traefik", get(|uri: Uri| moved(uri, "/web/traefik")))
+        .merge(admin)
         .route_layer(middleware::from_fn_with_state(
             WebState(state.clone()),
             require_auth,
@@ -378,6 +394,19 @@ async fn require_auth(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// require_admin — middleware for the admin-only pages
+// Runs inside require_auth: refuses a signed-in viewer. The menu hides these
+// pages from viewers; this is what actually keeps them out.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn require_admin(req: Request, next: Next) -> Response {
+    if CURRENT.try_with(|s| s.role) == Ok(auth::Role::Admin) {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "Only an admin can open this page.").into_response()
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // csrf_checked(req, expected)
 // Reads a form body (up to MAX_FORM_BYTES), refuses it unless its `csrf` field
 // is the session's token, and hands back the request with the body restored
@@ -403,13 +432,15 @@ async fn csrf_checked(req: Request, expected: &str) -> Result<Request, (StatusCo
 
 // ─────────────────────────────────────────────────────────────────────────────
 // chrome(ctx, state)
-// What every signed-in page shares: the navigation, who is signed in, and the
-// CSRF token its forms send back.
+// What every signed-in page shares: the navigation, who is signed in and
+// whether they are an admin (the menu shows Sources and Users only to admins),
+// and the CSRF token its forms send back.
 // ─────────────────────────────────────────────────────────────────────────────
 pub(crate) fn chrome(ctx: &mut tera::Context, state: &AppState) {
     ctx.insert("nav", &state.nav);
-    if let Ok((user, csrf)) = CURRENT.try_with(|s| (s.username.clone(), s.csrf.clone())) {
+    if let Ok((user, role, csrf)) = CURRENT.try_with(|s| (s.username.clone(), s.role, s.csrf.clone())) {
         ctx.insert("current_user", &user);
+        ctx.insert("is_admin", &(role == auth::Role::Admin));
         ctx.insert("csrf", &csrf);
     }
 }
@@ -504,10 +535,11 @@ async fn login_submit(
         return refuse(format!("Too many failed sign-ins. Try again in {minutes} minute{plural}."));
     }
 
-    let hash = {
+    let account = {
         let conn = state.db.lock().expect("db mutex poisoned");
-        auth::password_hash(&conn, &username)?
+        auth::account(&conn, &username)?
     };
+    let hash = account.as_ref().map(|a| a.password_hash.clone());
     let password = form.password;
     let ok = tokio::task::spawn_blocking(move || auth::check_password(hash.as_deref(), &password)).await?;
     if !ok {
@@ -519,9 +551,15 @@ async fn login_submit(
     }
 
     state.throttle.succeeded(&ip, &username);
+    // The password was right, so saying the account is disabled tells nobody
+    // anything they didn't know.
+    let Some(account) = account.filter(|a| !a.disabled) else {
+        audit::record("login.refused", &who, "account disabled");
+        return refuse("This account is disabled. Ask an admin to enable it.".to_string());
+    };
     let (token, _) = {
         let conn = state.db.lock().expect("db mutex poisoned");
-        state.sessions.create(&conn, &username)?
+        state.sessions.create(&conn, &username, account.role)?
     };
     audit::record("login.success", &who, "signed in");
     let secure = is_https(state.config.secure_cookies, &headers);
@@ -581,7 +619,7 @@ async fn setup_submit(
     let created = {
         let conn = state.db.lock().expect("db mutex poisoned");
         auth::create_first_admin(&conn, &username, &hash)
-            .and_then(|()| state.sessions.create(&conn, &username))
+            .and_then(|()| state.sessions.create(&conn, &username, auth::Role::Admin))
     };
     match created {
         Ok((token, _)) => {

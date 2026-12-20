@@ -3,8 +3,9 @@
 //
 // The web UI is behind sign-in; the syslog listeners are not affected.
 //
-//   * Accounts live in `users`, passwords as bcrypt hashes. The first account
-//     is created on first run (GUI setup). bcrypt is slow on purpose, so a hash
+//   * Accounts live in `users`, passwords as bcrypt hashes, each with a role
+//     (Admin or Viewer, see Role) and a disabled flag. The first account is
+//     created on first run (GUI setup); the rest are managed in users.rs. bcrypt is slow on purpose, so a hash
 //     is computed or checked with the database lock released (see
 //     web/mod.rs): a sign-in must not pause log ingestion.
 //   * A session is a random token in an HttpOnly cookie. The database keeps
@@ -31,6 +32,44 @@ use sha2::{Digest, Sha256};
 
 /// How long a session lasts from sign-in.
 pub const SESSION_HOURS: i64 = 12;
+/// What an account may do. Admins manage sources and users; viewers see every
+/// dashboard and log line but change nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Admin,
+    Viewer,
+}
+
+impl Role {
+    // ─────────────────────────────────────────────────────────────────────────
+    // Role::as_str() / Role::parse(s)
+    // The role as stored and sent by forms ("admin", "viewer"), and back.
+    // Anything else is not a role.
+    // ─────────────────────────────────────────────────────────────────────────
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Admin => "admin",
+            Role::Viewer => "viewer",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        match s.trim() {
+            "admin" => Some(Role::Admin),
+            "viewer" => Some(Role::Viewer),
+            _ => None,
+        }
+    }
+
+    // The role's name for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Admin => "Admin",
+            Role::Viewer => "Viewer",
+        }
+    }
+}
+
 /// The shortest password a new or changed password may be.
 pub const MIN_PASSWORD: usize = 10;
 /// bcrypt only reads a password's first 72 bytes, so a longer one would be a
@@ -39,7 +78,8 @@ pub const MAX_PASSWORD_BYTES: usize = 72;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // init_schema(conn)
-// Creates the `users`, `sessions` and `app_meta` tables if absent.
+// Creates the `users`, `sessions` and `app_meta` tables if absent, and brings
+// a `users` table from before 1.0 up to date (see add_role_columns).
 // ─────────────────────────────────────────────────────────────────────────────
 pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -47,7 +87,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS users (
             username      VARCHAR PRIMARY KEY,
             password_hash VARCHAR NOT NULL,
-            created_at    TIMESTAMP DEFAULT now()
+            created_at    TIMESTAMP DEFAULT now(),
+            role          VARCHAR DEFAULT 'admin',
+            disabled      BOOLEAN DEFAULT false
         );
         CREATE TABLE IF NOT EXISTS sessions (
             token_hash VARCHAR NOT NULL,
@@ -62,9 +104,40 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         );
         "#,
     )?;
+    add_role_columns(conn)?;
     // Sessions used to be a signed cookie, verified with a key kept here; that
     // key now has no use.
     conn.execute("DELETE FROM app_meta WHERE name = 'cookie_key'", [])?;
+    Ok(())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// add_role_columns(conn)
+// Adds `role` and `disabled` to a `users` table from before 1.0, once. There
+// was one account then and no roles, so it becomes an admin.
+//
+// The CHECKPOINT matters: DuckDB can't replay an ADD COLUMN on a table that has
+// a `DEFAULT now()` column from its write-ahead log ("no default database
+// set"), so if the server stopped before its next checkpoint, the database
+// would no longer open. Checkpointing at once leaves nothing to replay.
+// ─────────────────────────────────────────────────────────────────────────────
+fn add_role_columns(conn: &Connection) -> Result<()> {
+    let have: i64 = conn.query_row(
+        "SELECT count(*) FROM information_schema.columns \
+         WHERE table_name = 'users' AND column_name IN ('role', 'disabled')",
+        [],
+        |r| r.get(0),
+    )?;
+    if have == 2 {
+        return Ok(());
+    }
+    conn.execute_batch(
+        r#"
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR DEFAULT 'admin';
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled BOOLEAN DEFAULT false;
+        CHECKPOINT;
+        "#,
+    )?;
     Ok(())
 }
 
@@ -108,28 +181,43 @@ pub fn hash_password(password: &str) -> Result<String> {
 // submitted together can't both create one.
 // ─────────────────────────────────────────────────────────────────────────────
 pub fn create_first_admin(conn: &Connection, username: &str, hash: &str) -> Result<()> {
-    let username = username.trim();
-    if username.is_empty() {
-        bail!("username is required");
-    }
+    let username = crate::users::check_username(username)?;
     if admin_exists(conn)? {
         bail!("an admin account already exists");
     }
     conn.execute(
-        "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+        "INSERT INTO users (username, password_hash, role, disabled) VALUES (?, ?, 'admin', false)",
         params![username, hash],
     )?;
     Ok(())
 }
 
+/// What signing in needs to know about an account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Account {
+    pub password_hash: String,
+    pub role: Role,
+    pub disabled: bool,
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// password_hash(conn, username)
-// The stored hash for a username, or None if there is no such account. Cheap:
-// the slow comparison is check_password's, done after the lock is released.
+// account(conn, username)
+// The account's hash, role and state, or None if there is no such account.
+// Cheap: the slow comparison is check_password's, done after the lock is
+// released. A role that isn't one (an edited database) reads as Viewer, the
+// one that can change nothing.
 // ─────────────────────────────────────────────────────────────────────────────
-pub fn password_hash(conn: &Connection, username: &str) -> Result<Option<String>> {
-    let mut stmt = conn.prepare("SELECT password_hash FROM users WHERE username = ?")?;
-    let mut rows = stmt.query_map(params![username.trim()], |r| r.get::<_, String>(0))?;
+pub fn account(conn: &Connection, username: &str) -> Result<Option<Account>> {
+    let mut stmt = conn.prepare(
+        "SELECT password_hash, coalesce(role, 'admin'), coalesce(disabled, false) FROM users WHERE username = ?",
+    )?;
+    let mut rows = stmt.query_map(params![username.trim()], |r| {
+        Ok(Account {
+            password_hash: r.get(0)?,
+            role: Role::parse(&r.get::<_, String>(1)?).unwrap_or(Role::Viewer),
+            disabled: r.get(2)?,
+        })
+    })?;
     Ok(rows.next().transpose()?)
 }
 
@@ -156,6 +244,7 @@ pub fn check_password(hash: Option<&str>, password: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub username: String,
+    pub role: Role,
     /// Sent back by every form; checked on every POST.
     pub csrf: String,
     pub expires_at: NaiveDateTime,
@@ -171,17 +260,31 @@ pub struct SessionStore {
 impl SessionStore {
     // ─────────────────────────────────────────────────────────────────────────
     // SessionStore::load(conn)
-    // Drops expired sessions from the database and loads the rest.
+    // Drops expired sessions, and sessions of accounts that are gone or
+    // disabled, from the database, and loads the rest with each account's
+    // current role.
     // ─────────────────────────────────────────────────────────────────────────
     pub fn load(conn: &Connection) -> Result<SessionStore> {
         let now = Utc::now().naive_utc();
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", params![now])?;
-        let mut stmt = conn.prepare("SELECT token_hash, username, csrf, expires_at FROM sessions")?;
+        conn.execute(
+            "DELETE FROM sessions WHERE expires_at <= ? \
+             OR username NOT IN (SELECT username FROM users WHERE NOT coalesce(disabled, false))",
+            params![now],
+        )?;
+        let mut stmt = conn.prepare(
+            "SELECT s.token_hash, s.username, coalesce(u.role, 'admin'), s.csrf, s.expires_at \
+             FROM sessions s JOIN users u ON u.username = s.username",
+        )?;
         let live = stmt
             .query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
-                    Session { username: r.get(1)?, csrf: r.get(2)?, expires_at: r.get(3)? },
+                    Session {
+                        username: r.get(1)?,
+                        role: Role::parse(&r.get::<_, String>(2)?).unwrap_or(Role::Viewer),
+                        csrf: r.get(3)?,
+                        expires_at: r.get(4)?,
+                    },
                 ))
             })?
             .collect::<Result<HashMap<_, _>, _>>()?;
@@ -193,11 +296,12 @@ impl SessionStore {
     // Starts a session: returns the token for the cookie (never stored) and the
     // session. Expired rows are swept from the database on the way.
     // ─────────────────────────────────────────────────────────────────────────
-    pub fn create(&self, conn: &Connection, username: &str) -> Result<(String, Session)> {
+    pub fn create(&self, conn: &Connection, username: &str, role: Role) -> Result<(String, Session)> {
         let token = random_hex(32);
         let now = Utc::now().naive_utc();
         let session = Session {
             username: username.to_string(),
+            role,
             csrf: random_hex(32),
             expires_at: now + Duration::hours(SESSION_HOURS),
         };
@@ -240,13 +344,24 @@ impl SessionStore {
     // Ends every session of one account — for a deleted or disabled account or
     // a changed password. Returns how many were ended.
     // ─────────────────────────────────────────────────────────────────────────
-    #[allow(dead_code)] // used by user management (next stage)
     pub fn end_all_for(&self, conn: &Connection, username: &str) -> Result<usize> {
         conn.execute("DELETE FROM sessions WHERE username = ?", params![username])?;
         let mut live = self.live.write().expect("sessions lock poisoned");
         let before = live.len();
         live.retain(|_, s| s.username != username);
         Ok(before - live.len())
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SessionStore::set_role(username, role)
+    // Applies a changed role to the account's open sessions at once, without
+    // signing it out. The database copy reads the role from `users` on load.
+    // ─────────────────────────────────────────────────────────────────────────
+    pub fn set_role(&self, username: &str, role: Role) {
+        let mut live = self.live.write().expect("sessions lock poisoned");
+        for s in live.values_mut().filter(|s| s.username == username) {
+            s.role = role;
+        }
     }
 }
 
@@ -256,6 +371,31 @@ impl SessionStore {
 // ─────────────────────────────────────────────────────────────────────────────
 fn token_hash(token: &str) -> String {
     to_hex(&Sha256::digest(token.as_bytes()))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// random_password()
+// A 16-character password from letters and digits that can't be mistaken for
+// one another (no 0/O, 1/l/I), for the recovery command to print.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn random_password() -> String {
+    const ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut buf = [0u8; 16];
+    OsRng.fill_bytes(&mut buf);
+    // 256 isn't a multiple of 56, so a byte is redrawn when it falls in the
+    // uneven tail, keeping every character equally likely.
+    let limit = 256 - 256 % ALPHABET.len();
+    buf.iter()
+        .map(|&b| {
+            let mut b = b as usize;
+            while b >= limit {
+                let mut one = [0u8; 1];
+                OsRng.fill_bytes(&mut one);
+                b = one[0] as usize;
+            }
+            ALPHABET[b % ALPHABET.len()] as char
+        })
+        .collect()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -371,7 +511,8 @@ mod tests {
     fn a_session_is_found_by_its_token_and_stored_only_as_a_hash() {
         let conn = conn();
         let store = SessionStore::default();
-        let (token, session) = store.create(&conn, "alice").unwrap();
+        conn.execute("INSERT INTO users (username, password_hash) VALUES ('alice', 'x')", []).unwrap();
+        let (token, session) = store.create(&conn, "alice", Role::Admin).unwrap();
         assert_eq!(store.get(&token), Some(session.clone()));
         assert_eq!(store.get("not-a-token"), None);
         // The token itself is nowhere in the database.
@@ -386,9 +527,12 @@ mod tests {
     fn sessions_end_by_sign_out_by_account_and_by_expiry() {
         let conn = conn();
         let store = SessionStore::default();
-        let (a1, _) = store.create(&conn, "alice").unwrap();
-        let (a2, _) = store.create(&conn, "alice").unwrap();
-        let (b, _) = store.create(&conn, "bob").unwrap();
+        for u in ["alice", "bob"] {
+            conn.execute("INSERT INTO users (username, password_hash) VALUES (?, 'x')", [u]).unwrap();
+        }
+        let (a1, _) = store.create(&conn, "alice", Role::Admin).unwrap();
+        let (a2, _) = store.create(&conn, "alice", Role::Admin).unwrap();
+        let (b, _) = store.create(&conn, "bob", Role::Viewer).unwrap();
         store.end(&conn, &a1).unwrap();
         assert!(store.get(&a1).is_none() && store.get(&a2).is_some());
         assert_eq!(store.end_all_for(&conn, "alice").unwrap(), 1);
@@ -418,8 +562,49 @@ mod tests {
         let hash = hash_password("long enough").unwrap();
         create_first_admin(&conn, "admin", &hash).unwrap();
         assert!(create_first_admin(&conn, "other", &hash).is_err());
-        assert_eq!(password_hash(&conn, " admin ").unwrap(), Some(hash));
-        assert_eq!(password_hash(&conn, "nobody").unwrap(), None);
+        let admin = account(&conn, " admin ").unwrap().unwrap();
+        assert_eq!((admin.password_hash, admin.role, admin.disabled), (hash, Role::Admin, false));
+        assert_eq!(account(&conn, "nobody").unwrap(), None);
+    }
+
+    // An account from before roles existed is an admin; a restart keeps each
+    // session's current role and drops those of disabled or deleted accounts.
+    #[test]
+    fn upgrading_keeps_the_admin_and_sessions_follow_their_account() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (username VARCHAR PRIMARY KEY, password_hash VARCHAR NOT NULL, created_at TIMESTAMP DEFAULT now());
+             INSERT INTO users (username, password_hash) VALUES ('old-admin', 'x');",
+        )
+        .unwrap();
+        init_schema(&conn).unwrap();
+        assert_eq!(account(&conn, "old-admin").unwrap().unwrap().role, Role::Admin);
+
+        conn.execute("INSERT INTO users (username, password_hash, role) VALUES ('v', 'x', 'viewer')", []).unwrap();
+        conn.execute("INSERT INTO users (username, password_hash, role) VALUES ('gone', 'x', 'viewer')", []).unwrap();
+        let store = SessionStore::default();
+        let (admin, _) = store.create(&conn, "old-admin", Role::Admin).unwrap();
+        let (viewer, _) = store.create(&conn, "v", Role::Viewer).unwrap();
+        let (gone, _) = store.create(&conn, "gone", Role::Viewer).unwrap();
+        store.set_role("v", Role::Admin);
+        assert_eq!(store.get(&viewer).unwrap().role, Role::Admin);
+
+        conn.execute("UPDATE users SET role = 'admin' WHERE username = 'v'", []).unwrap();
+        conn.execute("UPDATE users SET disabled = true WHERE username = 'old-admin'", []).unwrap();
+        conn.execute("DELETE FROM users WHERE username = 'gone'", []).unwrap();
+        let reloaded = SessionStore::load(&conn).unwrap();
+        assert!(reloaded.get(&admin).is_none(), "disabled account");
+        assert!(reloaded.get(&gone).is_none(), "deleted account");
+        assert_eq!(reloaded.get(&viewer).unwrap().role, Role::Admin);
+    }
+
+    #[test]
+    fn recovery_passwords_are_long_and_unambiguous() {
+        let a = random_password();
+        assert_eq!(a.len(), 16);
+        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() && !"0O1lI".contains(c)));
+        assert_ne!(a, random_password());
+        assert!(check_new_password(&a).is_ok());
     }
 
     #[test]

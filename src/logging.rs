@@ -34,11 +34,13 @@ use crate::config::Config;
 pub struct Guards(#[allow(dead_code)] Vec<WorkerGuard>);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// init(config)
-// Installs the global subscriber: stdout always, plus easylog.log and audit.log
-// when `log_dir` is set and writable. Returns the writer guards to hold onto.
+// init(config, console)
+// Installs the global subscriber: stdout when `console` is set (the server;
+// a one-off command keeps its output to what it prints itself), plus
+// easylog.log and audit.log when `log_dir` is set and writable. Returns the
+// writer guards to hold onto.
 // ─────────────────────────────────────────────────────────────────────────────
-pub fn init(config: &Config) -> Guards {
+pub fn init(config: &Config, console: bool) -> Guards {
     // RUST_LOG still wins, so an operator can turn up detail without editing
     // the config file.
     let filter = || {
@@ -47,7 +49,7 @@ pub fn init(config: &Config) -> Guards {
     };
 
     let mut guards = Vec::new();
-    let stdout_layer = fmt::layer().with_filter(filter());
+    let stdout_layer = console.then(|| fmt::layer().with_filter(filter()));
 
     let dir = config.log_dir.trim();
     if dir.is_empty() {

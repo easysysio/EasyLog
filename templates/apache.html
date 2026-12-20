@@ -13,7 +13,7 @@
   <div class="card">
     <div class="card-body text-secondary text-center py-5">
       <i class="bi bi-inbox fs-2 d-block mb-2"></i>
-      No {{ type_label }} logs yet. Add a {{ type_label }} <a href="/sources">source</a> and forward
+      No {{ type_label }} logs yet. Add a {{ type_label }} {% if is_admin %}<a href="/sources">source</a>{% else %}source (ask an admin){% endif %} and forward
       access logs over syslog — parsed requests will appear here.
     </div>
   </div>

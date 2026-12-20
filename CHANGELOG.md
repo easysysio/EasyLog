@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Users and roles.** EasyLog now has more than one account, each an
+  **Admin** or a **Viewer**. Viewers see every dashboard, search, raw lines
+  and downloads. Only admins see and use Sources and the new **Users** page,
+  and the server refuses those pages and their forms to viewers.
+- **Users page (admins):** add an account with a role and a starting
+  password, change a role, set a new password, disable or enable, and delete.
+  - Disabling, deleting or setting someone's password signs that account out
+    everywhere. A role change applies at once, even to open sessions.
+  - There is always at least one enabled admin: the last one can't be
+    demoted, disabled or deleted. Nobody can demote, disable or delete
+    themselves.
+  - Usernames are 1–64 letters, digits and `. _ - @`, and can't differ from
+    an existing one only in case.
+  - Every change goes to the audit log with who made it.
+- **My account:** everyone can change their own password, given the current
+  one. Their other sessions are signed out. The name in the menu bar opens it.
+- **Password recovery:** `sudo easylog --reset-password USERNAME`, run while
+  the service is stopped, gives the account a new random password, enables it
+  and signs it out everywhere. It reads `/etc/easylog/easylog.toml` when
+  `EASYLOG_CONFIG` isn't set.
+
 ### Security
 
 - **Real sign-in sessions.** The session cookie used to be the signed
@@ -37,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The menu bar shows who is signed in.
+- **Upgrading:** the existing account becomes an Admin and keeps its password.
 
 ## [0.12.0] — 2026-12-18
 

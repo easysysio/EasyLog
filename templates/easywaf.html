@@ -42,7 +42,7 @@
   <div class="card">
     <div class="card-body text-secondary text-center py-5">
       <i class="bi bi-inbox fs-2 d-block mb-2"></i>
-      No {{ type_label }} events yet. Add an {{ type_label }} <a href="/sources">source</a> and point
+      No {{ type_label }} events yet. Add an {{ type_label }} {% if is_admin %}<a href="/sources">source</a>{% else %}source (ask an admin){% endif %} and point
       that appliance's syslog target at EasyLog — one datagram per proxied request,
       and its verdicts will appear here.
     </div>

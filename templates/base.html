@@ -119,10 +119,18 @@
             </button>
           </li>
           {% endfor %}
+          {# Sources and Users are admin-only; the server refuses them to viewers
+             too, this only keeps the menu honest. #}
+          {% if is_admin %}
           <li class="nav-item">
             <a class="nav-link {% if active == 'sources' %}active{% endif %}" href="/sources">
               <i class="bi bi-hdd-network me-1"></i>Sources</a>
           </li>
+          <li class="nav-item">
+            <a class="nav-link {% if active == 'users' %}active{% endif %}" href="/users">
+              <i class="bi bi-people me-1"></i>Users</a>
+          </li>
+          {% endif %}
           <li class="nav-item ms-md-2 d-flex align-items-center">
             <button id="theme-toggle" class="btn btn-sm btn-outline-secondary" type="button"
                     title="Toggle light/dark" aria-label="Toggle theme">
@@ -130,8 +138,8 @@
             </button>
           </li>
           <li class="nav-item ms-2 d-flex align-items-center">
-            {% if current_user %}<span class="text-secondary small me-2 d-none d-lg-inline"
-                  title="Signed in as {{ current_user }}"><i class="bi bi-person-circle me-1"></i>{{ current_user }}</span>{% endif %}
+            {% if current_user %}<a class="nav-link small me-2 py-0 {% if active == 'account' %}active{% endif %}"
+                  href="/account" title="My account: signed in as {{ current_user }}"><i class="bi bi-person-circle me-1"></i><span class="d-none d-lg-inline">{{ current_user }}</span></a>{% endif %}
             <form method="post" action="/logout" class="d-inline">
               {% if csrf %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endif %}
               <button class="btn btn-sm btn-outline-secondary" type="submit">

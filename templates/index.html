@@ -13,7 +13,7 @@
   <div class="card">
     <div class="card-body text-secondary text-center py-5">
       <i class="bi bi-inbox fs-2 d-block mb-2"></i>
-      No logs yet. Add a <a href="/sources">source</a> and forward logs over syslog —
+      No logs yet. Add a {% if is_admin %}<a href="/sources">source</a>{% else %}source (ask an admin){% endif %} and forward logs over syslog —
       stats will appear here as data arrives.
     </div>
   </div>
