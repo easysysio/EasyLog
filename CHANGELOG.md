@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Updated `maxminddb`, which looks up countries, to 0.34.1
+  (RUSTSEC-2026-0712). A crafted country database file could make it use
+  excessive CPU and memory. Log lines can't trigger this: someone would have to
+  replace the bundled database or the file set in `geo_db_path`. Country
+  results are unchanged.
+
 ### Fixed
 
 - **Screen readers can follow the pages better** (SonarCloud findings):
