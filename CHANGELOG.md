@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `countries-110m.json` from the repository root and writes
   `assets/geo/world.svg`, instead of taking file paths on the command line.
 
+### Changed
+
+- The release workflow uses `action-gh-release` 3.1.1, which checks every
+  uploaded package before the release goes live.
+
 ## [1.0.1] — 2026-12-20
 
 The first published 1.0 release. It contains everything in 1.0.0 (users and
